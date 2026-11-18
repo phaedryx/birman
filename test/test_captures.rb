@@ -47,7 +47,7 @@ class CapturesTest < Minitest::Test
     assert g.parse("<a><b>x</b><c></c></a>").success?
     failure = g.parse("<a><b>x</c></a>")
     refute failure.success?
-    assert_equal 9, failure.pos
+    assert_equal 9, failure.pos # the "c" after "<a><b>x</"
     assert_equal ['"b"'], failure.expected
   end
 
@@ -181,6 +181,81 @@ class CapturesTest < Minitest::Test
     assert_equal :other, result.value[2], "the push inside the recovered match is undone"
   end
 
+  def test_a_failed_scoped_or_push_in_a_bare_choice_leaves_the_stacks_alone
+    g = grammar do
+      rule(:top) do
+        seq(either(seq(push(:s, match(/a/)), str("!")).scoped, push(:s, match(/a/)).check(:no?, "x"), str("a")),
+            pop(:s).maybe)
+      end
+      define_method(:no?) { |_| false }
+    end
+    assert_equal ["a", nil], g.parse!("a")
+  end
+
+  # Python-style blocks: a block pushes its indentation, and a line that
+  # closes several blocks at once is one dedent (a drop) per block.
+  def test_a_dedent_through_several_levels_drops_each
+    g = grammar(:file) do
+      rule(:file)     { seq(push(:ind, str("")), only(lines), eof) }
+      rule(:lines)    { seq(stmt, seq(samedent, only(stmt)).rep).action(:join) }
+      rule(:stmt)     { either(block, line) }
+      rule(:line)     { seq(match(/\w+/), str("\n")).map(:first) }
+      rule(:block)    { seq(match(/\w+/).as(:name), str(":\n"), indent, lines.as(:body), dedent) }
+      rule(:samedent) { peek(:ind) }
+      rule(:indent)   { push(:ind, match(/ */).check(:deeper?, "an indented block", against: :ind)) }
+      rule(:dedent)   { either(seq(shallower.present, drop(:ind)), eof) }
+      rule(:shallower) { match(/ */).check(:shallower?, "a dedent", against: :ind) }
+      define_method(:deeper?) { |spaces, stack| spaces.size > stack.last.size }
+      define_method(:shallower?) { |spaces, stack| spaces.size < stack.last.size }
+      define_method(:join) { |(first, rest)| [first, *rest] }
+    end
+    source = "a:\n    b:\n        c\n        d\ne\n"
+    assert_equal [{ name: "a", body: [{ name: "b", body: %w[c d] }] }, "e"], g.parse!(source)
+    refute g.parse("a:\n    b\n  c\n").success?, "a dedent to a level no block opened"
+  end
+
+  # --- The state ---
+
+  def test_states_are_interned
+    root = Birman::Captured.new
+    a = root.push(:s, "x")
+    assert_same a, root.push(:s, +"x")
+    assert_same root, a.pop(:s)
+    assert_same root.push(:t, 2), root.push(:s, 1).push(:t, 2).pop(:s), "a pop below the top rebuilds the same state"
+    assert_nil root.pop(:s)
+    assert_equal %w[x y], a.push(:t, 1).push(:s, "y").stack(:s)
+    assert_equal 1, a.push(:t, 1).push(:s, "y").top(:t)
+  end
+
+  def test_a_custom_matcher_can_set_the_state_back
+    restoring = Data.define(:inner) do
+      include Birman::Matcher
+
+      def match(ctx, pos)
+        saved = ctx.captured(self)
+        inner.match(ctx, pos)
+      ensure
+        ctx.state = saved
+      end
+
+      def to_ast = [:scoped, inner.to_ast]
+    end
+    g = grammar do
+      rule(:top) { seq(restoring.new(push(:s, match(/a/))), either(pop(:s), match(/a/).means(:none))) }
+    end
+    assert_equal ["a", :none], g.parse!("aa")
+  end
+
+  def test_a_capture_only_in_the_ignore_rule_gets_a_capturing_parse
+    g = grammar do
+      ignore :gap
+      rule(:top) { seq("a", "b") }
+      rule(:gap) { match(/ */).check(:any?, "gap", against: :s) }
+      define_method(:any?) { |_, stack| stack.empty? }
+    end
+    assert_equal %w[a b], g.parse!("a  b")
+  end
+
   # --- Memo ---
 
   def test_the_same_rule_at_the_same_position_under_two_states_gives_two_results
@@ -241,9 +316,9 @@ class CapturesTest < Minitest::Test
     [[xml, "<a><b>x</b></a>"], [xml, "<a><b>x</c></a>"], [raw_strings, 'r#"x"#']].each do |g, input|
       assert_equal g.parse(input), g.parse(input, trace: true)
     end
-    trace = xml.parse("<a><b>x</c></a>", trace: true).trace.to_s
-    assert_includes trace, "push(tag, name)"
-    assert_includes trace, "pop(tag)"
+    trace = xml.parse("<a><b>x</c></a>", trace: true).trace.to_s(all: true)
+    assert_match(/push :tag 1:2 ✓ → 1:3\n.*name 1:2 ✓ → 1:3/, trace)
+    assert_includes trace, "pop(tag) 1:10 ✗"
   end
 
   # --- Grammars, EBNF, railroad, lint, to_ruby ---

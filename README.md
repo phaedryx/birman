@@ -923,7 +923,8 @@ Captures follow the parse, not the order things were tried in:
   anything a commit unwinds through is undone, as if it never matched.
 - **Lookaheads only read.** `.absent`, `.present`, `&` and `upto`'s
   terminator see the stacks as they are and leave them so, which is
-  what lets `upto(seq(str('"'), peek(:hashes)))` find the end.
+  what lets `upto(seq(str('"'), peek(:hashes)))` find the end. (So a
+  push inside one is gone when it ends: push what you consume.)
 - **`recover`** carries on with the stacks as they were where it
   started, when it recovers.
 - **`.scoped`** puts the stacks back as they were once its matcher has
@@ -945,7 +946,9 @@ part of the parse only when the rules use them. A custom matcher that
 uses them must say so in its `to_ast` (with one of these nodes), or it
 raises `ArgumentError` when it runs. `to_ebnf` shows them as
 `push(tag, name)`, `pop(tag)`, `peek(tag)` and `drop(tag)`, and leaves
-out `scoped` and the check, as it does any check; generated parsers
+out `scoped` and the check, as it does any check. A trace (see
+[Tracing a parse](#tracing-a-parse)) gives a push and a `scoped` lines
+of their own, `push :tag` and `scoped`, over what they matched. Generated parsers
 don't support them yet (see [Generating a parser](#generating-a-parser)).
 
 `push`, `pop`, `peek` and `drop` are combinators, so, like `match` and

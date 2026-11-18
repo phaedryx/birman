@@ -3,7 +3,7 @@
 # [file]
 # purpose = "Named stacks of captured values: push, pop, peek, drop, scoped"
 # responsibility = "The stacks' state, the matchers that read and change it, and the Context that carries it"
-# dependencies = ["Birman::Context", "Birman::TracingContext", "Birman::Match"]
+# dependencies = ["Birman::Context", "Birman::Match"]
 # pattern = "A persistent, interned chain of pushes; one packrat memo per state"
 module Birman
   # The captured stacks at one point of a parse: a chain of pushes, each
@@ -28,6 +28,7 @@ module Birman
       @memo = {}
       @pushed = {}
       @stacks = {}
+      @tops = {}
     end
 
     # The state with value on top of stack name. Values are frozen (a
@@ -46,11 +47,14 @@ module Birman
       @below.pop(name)&.push(@name, @value)
     end
 
-    # The top of stack name, or nil when it's empty.
+    # The top of stack name, or nil when it's empty. Cached: an ignore
+    # rule may ask after every token.
     def top(name)
+      return @tops[name] if @tops.key?(name)
+
       state = self
       state = state.below while state.below && !state.name.equal?(name)
-      state.value if state.below
+      @tops[name] = state.below && state.value
     end
 
     # Stack name, bottom first, frozen: [] when empty.
@@ -172,11 +176,6 @@ module Birman
   # A Context with captured stacks (see Capturing), chosen per parse when
   # the grammar's rules use them.
   class CapturingContext < Context
-    include Capturing
-  end
-
-  # A traced one.
-  class CapturingTracingContext < TracingContext
     include Capturing
   end
 
