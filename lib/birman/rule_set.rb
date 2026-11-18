@@ -18,22 +18,35 @@ module Birman
   # collaborators = ["Grammar (extends its classes with this)", "Ref"]
   module RuleSet
     # [method.rule]
-    # params = ["name: Symbol", "block: returns the rule's matcher (String, Regexp or Matcher)"]
+    # params = [
+    #   "name: Symbol",
+    #   "block: returns the rule's matcher (String, Regexp or Matcher)",
+    #   "the block's parameters, if any: the matchers each call of the rule passes (see Grammar#__instance)"
+    # ]
     # returns = "nil"
     # side_effects = [
     #   "Defines name (returns a Ref) and a private __rule_name",
     #   "Resets a grammar class's cached instance"
     # ]
-    # raises = ["ArgumentError if name would replace a method the grammar relies on (send, match, token...)"]
-    def rule(name, &)
-      raise ArgumentError, "no block given for rule :#{name}" unless block_given?
+    # raises = [
+    #   "ArgumentError if name would replace a method the grammar relies on (send, match, token...)",
+    #   "ArgumentError if the block has optional, rest, keyword or block parameters"
+    # ]
+    def rule(name, &body)
+      raise ArgumentError, "no block given for rule :#{name}" unless body
 
-      check_rule_name!(name)
-      define_method(:"__rule_#{name}", &)
-      private :"__rule_#{name}"
-      define_method(name) { Ref.new(name) }
-      (@__rules ||= []) << name unless @__rules&.include?(name)
-      @instance = nil # a grammar class's cached instance (see Grammar::ClassMethods)
+      define_rule(name, rule_parameters(name, body), &body)
+    end
+
+    # [method.rule_params]
+    # params = ["name: Symbol"]
+    # returns = "Array of Symbol: the rule's parameters, empty for one that takes no arguments (or isn't a rule)"
+    def rule_params(name)
+      ancestors.each do |mod|
+        params = mod.instance_variable_get(:@__params)&.[](name)
+        return params if params
+      end
+      []
     end
 
     # [method.rules]
@@ -50,14 +63,40 @@ module Birman
     # A rule for a token (a number, a string, an identifier): it skips
     # trailing spacing when the grammar declares `ignore`.
     # [method.lexeme]
-    # params = ["name: Symbol", "body: block returning the token's matcher"]
+    # params = ["name: Symbol", "body: block returning the token's matcher; it may take parameters, as rule's"]
     # returns = "nil"
     # side_effects = ["Defines a rule that skips trailing spacing via the grammar's ignore rule"]
     def lexeme(name, &body)
-      rule(name) { Lexeme.new(Birman.coerce(instance_exec(&body))) }
+      raise ArgumentError, "no block given for rule :#{name}" unless body
+
+      define_rule(name, rule_parameters(name, body)) do |*args|
+        Lexeme.new(Birman.coerce(instance_exec(*args, &body)))
+      end
     end
 
     private
+
+    def define_rule(name, params, &)
+      check_rule_name!(name)
+      define_method(:"__rule_#{name}", &)
+      private :"__rule_#{name}"
+      # A call with arguments is an instance of the rule (see Grammar#__instance).
+      define_method(name) { |*args| args.empty? && params.empty? ? Ref.new(name) : __instance(name, params, args) }
+      (@__params ||= {})[name] = params
+      (@__rules ||= []) << name unless @__rules&.include?(name)
+      @instance = nil # a grammar class's cached instance (see Grammar::ClassMethods)
+    end
+
+    # The names of a rule block's parameters. Each call of the rule
+    # passes one matcher for each, so only plain ones will do.
+    def rule_parameters(name, body)
+      params = body.parameters(lambda: true)
+      unless params.all? { |kind, _| kind == :req }
+        raise ArgumentError, "rule :#{name}'s parameters must all be plain ones (|open, close|), " \
+                             "since each call passes one matcher for each"
+      end
+      params.map { |_, param| param || :it }
+    end
 
     # A rule named after a method the grammar relies on (send, class,
     # match, token, or a private helper in any of Birman's modules) would

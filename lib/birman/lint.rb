@@ -32,7 +32,7 @@ module Birman
       problems = settings(grammar)
       asts = {}
       grammar.rules.each do |name|
-        asts[name] = grammar.matcher_for(name).to_ast
+        asts[name] = grammar.__rule_ast(name)
         problems.concat(shadowed(name, asts[name], grammar))
       rescue ArgumentError => e
         problems << Problem.new(e.cause.is_a?(NameError) ? :undefined_rule : :invalid_rule, name, e.message)
@@ -66,15 +66,19 @@ module Birman
 
     # The names reachable from queue, or nil if one of them is a rule
     # with no AST in asts (it couldn't be built, or is a custom matcher),
-    # whose references can't be known.
+    # whose references can't be known. A parameterized rule is reached
+    # through its instances, whose own ASTs say what they reach.
     def reached(grammar, asts, queue)
       seen = []
       while (name = queue.shift)
         next if seen.include?(name)
-        return if grammar.rule?(name) && !asts[name]
 
-        seen << name
-        queue.concat(AST.refs(asts[name]))
+        rule = grammar.__rule_of(name)
+        ast = rule == name ? asts[name] : rule_ast(grammar, name, [])
+        return if (grammar.rule?(name) || rule != name) && !ast
+
+        seen.push(name, rule)
+        queue.concat(AST.refs(ast))
       end
       seen
     end
@@ -157,10 +161,10 @@ module Birman
       end
     end
 
-    # The rule's AST, or nil for a rule seen already (a cycle), an
-    # undefined one, or one that can't be built or has no AST.
+    # The rule's (or instance's) AST, or nil for a rule seen already (a
+    # cycle), an undefined one, or one that can't be built or has no AST.
     def rule_ast(grammar, name, seen)
-      return if seen.include?(name) || !grammar.rule?(name)
+      return if seen.include?(name) || !(grammar.rule?(name) || grammar.__rule_of(name) != name)
 
       grammar.matcher_for(name).to_ast
     rescue ArgumentError

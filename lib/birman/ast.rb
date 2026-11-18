@@ -9,7 +9,12 @@ module Birman
   #   [:both, left, right]  [:action, inner]  [:label, name, inner]
   #   [:check, name, inner]  [:quiet, inner]  [:lexeme, inner]
   #   [:text, inner]  [:spanned, inner]  [:upto, stop]
-  #   [:recover, inner, to]
+  #   [:recover, inner, to]  [:param, name]
+  #
+  # [:param, name] is a parameterized rule's parameter, only in the
+  # template introspection shows it as (see Grammar#__template); a call
+  # of the rule is a [:ref] to the instance, named after the call
+  # (wrapped<"(", ")">).
   #
   # A lexeme is inner, then the grammar's ignore rule. Literals are
   # lexemes too, but show as [:str, text] (or [:istr, text] for a
@@ -64,6 +69,7 @@ module Birman
       in [:istr, s]          then "#{AST.quote(s)}i"
       in [:pat, source]      then source
       in [:ref, name]        then name.to_s
+      in [:param, name]      then name.to_s
       in [:action, inner]    then expr(inner, prec)
       in [:label, _, inner]  then expr(inner, prec)
       in [:check, _, inner]  then expr(inner, prec)

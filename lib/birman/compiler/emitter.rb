@@ -116,8 +116,15 @@ module Birman
       # led by another rule @rx_ and @bx_ too)?
       def carries?(name) = logs?(Ref.new(name))
 
-      # A rule's name as part of a Ruby identifier: rule(:valid?) is ref_valid_3f.
-      def ident(name) = name.to_s.gsub(/[^A-Za-z0-9_]/) { format("_%02x", _1.ord) }
+      # A rule's name as part of a Ruby identifier: rule(:valid?) is
+      # ref_valid_3f, and the second instance of rule(:wrapped) { |open,
+      # close| ... } (wrapped<"[", "]">, say) ref_wrapped_i2.
+      def ident(name)
+        number = @grammar.__instance_number(name)
+        return "#{ident(@grammar.__rule_of(name))}_i#{number}" if number
+
+        name.to_s.gsub(/[^A-Za-z0-9_]/) { format("_%02x", _1.ord) }
+      end
 
       def compile_rule(name)
         @pending = []
