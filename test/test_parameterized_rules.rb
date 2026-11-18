@@ -62,6 +62,18 @@ class ParameterizedRulesTest < Minitest::Test
     assert g.parse("----bb").success?
   end
 
+  # EBNF leaves actions out, so these two argument lists read alike.
+  def test_different_arguments_that_read_alike_are_numbered
+    g = grammar do
+      rule(:top)   { seq(twice("-"), twice(lit("-").means(1))) }
+      rule(:twice) { |x| seq(x, x) }
+    end
+
+    assert_equal %i[twice<"-"> twice<"-">#2], Birman::AST.refs(g.to_ast[:top])
+    assert_equal Birman::Success.new([%w[- -], [1, 1]]), g.parse("----")
+    assert_same_results g, ["----", "---"]
+  end
+
   def test_parameters_can_take_rules_and_other_parameterized_calls
     g = grammar do
       rule(:top)     { list_of(list_of(item, ","), ";") }
