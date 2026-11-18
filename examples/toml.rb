@@ -53,7 +53,9 @@ module TOMLExample
     ignore :blank
     rule(:blank) { match(/[ \t]*(?:#[^\x00-\x08\x0a-\x1f\x7f]*)?/).quiet }
 
-    # Inside arrays, newlines are blank too.
+    # Inside arrays, newlines are blank too. parse(trivia: true) lists
+    # what it skips with what blank skips.
+    trivia :gap
     rule(:gap) { match(/(?:[ \t]|\r?\n|#[^\x00-\x08\x0a-\x1f\x7f]*)*/).quiet }
 
     # One statement to a line; blank and comment-only lines hold none.

@@ -23,7 +23,8 @@ module Birman
   #   "matcher: String | Regexp | Matcher", "input: String | #read | #to_path, as Grammar#parse",
   #   "ignore: String | Regexp | Matcher | nil",
   #   "consume: Boolean = true (false: a prefix of input may match)",
-  #   "offset: Integer = 0 (the character offset to start at; positions still count from 0)"
+  #   "offset: Integer = 0 (the character offset to start at; positions still count from 0)",
+  #   "trace:, trivia: as Grammar#parse (trivia's runs are the ignore: matcher's)"
   # ]
   # returns = "Birman::Success(value) when all of input parses (or a prefix, with consume: false), else Birman::Failure"
   # raises = [
@@ -31,8 +32,8 @@ module Birman
   #   "ArgumentError for an input that isn't a String and has neither read nor to_path, naming it",
   #   "ArgumentError for an offset: that isn't an Integer, or is negative or past the end of input"
   # ]
-  def self.parse(matcher, input, ignore: nil, consume: true, offset: 0, trace: false) # rubocop:disable Metrics/ParameterLists
-    Standalone.grammar(matcher, ignore).parse(input, consume:, offset:, trace:)
+  def self.parse(matcher, input, ignore: nil, consume: true, offset: 0, trace: false, trivia: false) # rubocop:disable Metrics/ParameterLists
+    Standalone.grammar(matcher, ignore).parse(input, consume:, offset:, trace:, trivia:)
   end
 
   # [method."Birman.parse!"]
@@ -41,9 +42,9 @@ module Birman
   # ]
   # returns = "The parsed value"
   # raises = ["Birman::ParseError", "ArgumentError, as Birman.parse"]
-  def self.parse!(matcher, input, ignore: nil, consume: true, offset: 0, trace: false, # rubocop:disable Metrics/ParameterLists
+  def self.parse!(matcher, input, ignore: nil, consume: true, offset: 0, trace: false, trivia: false, # rubocop:disable Metrics/ParameterLists
                   formatter: ErrorFormatter.new)
-    Standalone.grammar(matcher, ignore).parse!(input, consume:, offset:, trace:, formatter:)
+    Standalone.grammar(matcher, ignore).parse!(input, consume:, offset:, trace:, trivia:, formatter:)
   end
 
   # The anonymous grammar classes behind Birman.parse: the matcher is

@@ -65,6 +65,18 @@ module Birman
         setting(:keywords, words == [nil] ? [] : words.map(&:to_s))
       end
 
+      # Rules whose matches, besides the ignore rule's, a parse with
+      # trivia: true lists as trivia: spacing a rule takes by name where
+      # the ignore rule doesn't reach (inside brackets, say).
+      # [method.trivia]
+      # params = ["*names: Symbol (none to read; nil to clear)"]
+      # returns = "Array of rule names whose matches are trivia, besides the ignore rule's"
+      def trivia(*names)
+        return setting(:trivia) || [] if names.empty?
+
+        setting(:trivia, names == [nil] ? [] : names.map(&:to_sym))
+      end
+
       # With a block, defines a rule (see RuleSet#rule). Without one,
       # returns the rule's matcher, built once by the cached instance:
       # run it with Birman.parse, or compose it with other matchers.
@@ -194,17 +206,23 @@ module Birman
     # lookbehind can see what's before the offset. "End of input" is the
     # real end. Invalid bytes anywhere in input, before the offset too,
     # are a Failure, since a regexp would refuse the whole string.
+    #
+    # trivia: true lists the runs of input the ignore rule (and the
+    # grammar's trivia rules) skipped, on the result (see Trivia).
     # [method.parse]
     # params = [
     #   "input: String | #read | #to_path (see Birman.read_input)",
     #   "root: Symbol | nil = nil (the rule to start at; nil: the grammar's root)",
     #   "consume: Boolean = true (false: a prefix of input may match)",
-    #   "offset: Integer = 0 (the character offset to start at; positions still count from 0)"
+    #   "offset: Integer = 0 (the character offset to start at; positions still count from 0)",
+    #   "trace: Boolean = false (attach a Trace of every attempt)",
+    #   "trivia: Boolean = false (attach the skipped runs as a Birman::Trivia)"
     # ]
     # returns = "Birman::Success(value) when all of input parses (or a prefix, with consume: false), else Birman::Failure"
     # raises = [
     #   "ArgumentError for an input that isn't a String and has neither read nor to_path, naming it",
     #   "ArgumentError on the first parse, whatever the input, for no root rule (and no root:)",
+    #   "ArgumentError with trivia: true for a trivia setting naming an undefined rule",
     #   "ArgumentError for a root: that isn't a rule of the grammar, naming it",
     #   "ArgumentError for an offset: that isn't an Integer, or is outside the input (checked after the encoding)",
     #   "ArgumentError on the first parse for left-recursive cycles with no rule in common",
@@ -217,7 +235,7 @@ module Birman
     #   "Bad input never raises: invalid UTF-8 and too-deep nesting are Failures with reason set",
     #   "\"The first parse\" is per root: a root: is checked on its first parse, for what it reaches"
     # ]
-    def parse(input, root: nil, consume: true, offset: 0, trace: false)
+    def parse(input, root: nil, consume: true, offset: 0, trace: false, trivia: false) # rubocop:disable Metrics/ParameterLists
       input = Birman.read_input(input)
       analysis = left_recursion(root)
       if (bad = Birman.invalid_byte(input))
@@ -225,7 +243,8 @@ module Birman
         return build_failure(input, bad, [], reason: "invalid #{input.encoding}", trace: traced)
       end
 
-      __match_all(input, root || root_rule, consume, analysis, Birman.byte_offset(input, offset), trace)
+      ctx = __context(input, analysis, Birman.byte_offset(input, offset), trace, trivia)
+      __match_all(ctx, input, root || root_rule, consume)
     end
 
     # Returns the value or raises ParseError, worded by formatter.
@@ -492,10 +511,19 @@ module Birman
       LeftRecursion.new(__analyzable_asts(entries), ignore: ignore_rule).check!
     end
 
-    # trace: true runs a TracingContext, and rules that use captured
-    # stacks a capturing one, chosen here once so that a parse without
-    # them has no check for them anywhere.
-    def __context_class(analysis, trace)
+    # The parse's Context. trivia: true takes the trivia rules' names too.
+    def __context(input, analysis, from, trace, trivia)
+      rules = [__trivia_rules] if trivia
+      __context_class(analysis, trace, trivia).new(input, self, ignore_rule, analysis, from, *rules)
+    end
+
+    # trace: true runs a TracingContext, trivia: true a TriviaContext, and
+    # rules that use captured stacks a capturing one (or the class that
+    # combines them), chosen here once so that a parse without them has
+    # no check for them anywhere.
+    def __context_class(analysis, trace, trivia = false) # rubocop:disable Style/OptionalBooleanParameter
+      return __trivia_context_class(analysis, trace) if trivia
+
       if analysis.captures?
         trace ? CapturingTracingContext : CapturingContext
       else
@@ -503,15 +531,32 @@ module Birman
       end
     end
 
-    def __match_all(input, root, consume, analysis, from, trace) # rubocop:disable Metrics
-      ctx = __context_class(analysis, trace).new(input, self, ignore_rule, analysis, from)
+    def __trivia_context_class(analysis, trace)
+      if analysis.captures?
+        trace ? CapturingTracingTriviaContext : CapturingTriviaContext
+      else
+        trace ? TracingTriviaContext : TriviaContext
+      end
+    end
+
+    # The rules whose matches are trivia: the ignore rule, and those the
+    # trivia setting names.
+    def __trivia_rules
+      names = self.class.trivia.each do |name|
+        raise ArgumentError, "undefined trivia rule #{name.inspect}" unless respond_to?(:"__rule_#{name}", true)
+      end
+      [ignore_rule, *names].compact
+    end
+
+    def __match_all(ctx, input, root, consume) # rubocop:disable Metrics
       result = Ref.new(root).match(ctx, ctx.start)
       if result && (!consume || result.pos == input.bytesize)
         if (errors = ctx.recovered) && !errors.empty?
-          return Failure.recovered(errors.map(&:failure), value: result.value, trace: ctx.trace)
+          return Failure.recovered(errors.map(&:failure), value: result.value, trace: ctx.trace, trivia: ctx.trivia)
         end
 
-        return Success.new(value: result.value, input:, byte_pos: ctx.token_end(result.pos), trace: ctx.trace)
+        return Success.new(value: result.value, input:, byte_pos: ctx.token_end(result.pos), trace: ctx.trace,
+                           trivia: ctx.trivia)
       end
 
       ctx.end_of_input(result.pos) if result

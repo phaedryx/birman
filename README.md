@@ -636,8 +636,8 @@ assert_empty MyGrammar.lint   # in your test suite
 
 Its kinds:
 
-- `:undefined_rule`: a rule names one that doesn't exist, or `root`
-  or `ignore` isn't a rule. (Parsing raises `ArgumentError` for this
+- `:undefined_rule`: a rule names one that doesn't exist, or `root`,
+  `ignore` or a `trivia` setting's name isn't a rule. (Parsing raises `ArgumentError` for this
   too, `rule :cmp refers to undefined rule :num`, when it gets there.)
 - `:invalid_rule`: a rule whose matcher can't be built (`operators`
   with no levels, say), with the `ArgumentError`'s message.
@@ -892,6 +892,69 @@ too (a node's `==` ignores its span). `.text` and `.spanned` keep a
 `.as` name from inside and take one from outside, are left out of
 `to_ebnf`, and generated parsers give the same values.
 
+## Keeping the trivia
+
+The tree leaves out what the ignore rule skipped: whitespace, and
+comments with `Rules::Comments`. A formatter, a refactoring tool or a
+doc tool needs that text back, so parse with `trivia: true` and the
+result's `trivia` lists it:
+
+```ruby
+source = "# header\nlet x = 1 # one\n\n# about y\nlet y = 2\n"
+result = Lets.parse(source, trivia: true)   # ignore :spacing, from Rules::Comments
+x, y = result.value
+
+result.trivia.before(y).text   # => " # one\n\n# about y\n"
+result.trivia.after(y).text    # => "\n"
+result.trivia.first            # => #<Birman::Span 1:1 "# header\n">
+```
+
+`trivia` is a `Birman::Trivia`, an Enumerable of `Span`s in input
+order, one for each stretch of skipped text: the ignore rule's matches
+(after literals and lexemes, at the start of the parse, or where a rule
+calls it by name), with runs that touch made one. Nothing in between is
+lost, so the input is the text outside the runs with the runs put back.
+
+- **Comments around a node.** `before(x)` is the run that ends where
+  `x` starts, and `after(x)` the one that starts where it ends (past
+  any whitespace `x`'s span left off), or `nil`. `x` is a node, a
+  `Spanned` or a `Span`. They're found by position, so nested nodes
+  that start at the same token have the same run before them, and one
+  run sits between two statements: the comment that ends a line and
+  the one about the next line are both in it. Split it at a newline
+  where that matters.
+- **Spacing taken by another rule.** TOML's ignore rule stops at a
+  newline, but inside an array newlines and comments are spacing too,
+  which the grammar skips with a `gap` rule of its own. Name rules like
+  that with the `trivia` setting, `trivia :gap`, and their matches are
+  listed as well. Spacing taken any other way, by a regexp in a token
+  or by `Rules::Whitespace`'s `token` helper in a grammar without
+  `ignore` (unless `trivia :spacing`), is text like any other.
+- **What the parse kept.** A run is listed only if the match that
+  skipped it is part of the result: one made by an alternative that
+  failed, or inside a lookahead, is dropped with it, a memoized rule's
+  come with each use of it, and a left-recursive rule keeps those of the
+  match it grew.
+- **Errors.** A parse that recovered (see
+  [Recovering from errors](#recovering-from-errors)) has its runs on the
+  `Failure`, but not those inside an `ErrorNode`'s span, which is the
+  error's text; the spacing between the end of that span and where the
+  parse picked up is a run. A `Failure` with no value has no trivia.
+- **Other options.** With `offset:`, the first run is the spacing at
+  the offset. With `consume: false`, the last run can reach past
+  `Success#pos`: it's the spacing the parse skipped after its last
+  token. `trace: true` works alongside, as do captured stacks.
+  `trivia` is `nil` when you don't ask for it, and like `trace` isn't a
+  member: `==`, `inspect`, pattern matching and the nodes themselves are
+  unchanged, and Marshal drops it.
+
+`parse!`, `Grammar#parse` and `Birman.parse` (whose `ignore:` matcher's
+matches are the runs) take `trivia:` too; generated parsers don't (see
+[Generating a parser](#generating-a-parser)). It's chosen once per
+parse, as tracing is, so a parse without it does no extra work. With
+it, the JSON example parses its benchmark about 10% slower, or 40% on
+the same JSON pretty-printed, which has a run after nearly every token.
+
 ## Up to a terminator
 
 `upto(t)` matches everything before the first place `t` matches, for
@@ -1026,8 +1089,8 @@ don't support them yet (see [Generating a parser](#generating-a-parser)).
 
 - `Birman::Rules`: `Whitespace`, `Comments`, `Numbers`, `Strings`,
   `Identifiers`
-- Grammar settings: `root`, `ignore`, `keywords`. Subclasses inherit
-  them; pass `nil` to clear one (`ignore nil`, `keywords nil`)
+- Grammar settings: `root`, `ignore`, `keywords`, `trivia`. Subclasses
+  inherit them; pass `nil` to clear one (`ignore nil`, `keywords nil`)
 - `Grammar.parse` returns `Success`/`Failure`; `parse!` raises `ParseError`
   (`parse!(input, formatter: f)` words it your way).
   Input nested too deeply for Ruby's stack is a `Failure` too, with
@@ -1087,10 +1150,13 @@ don't support them yet (see [Generating a parser](#generating-a-parser)).
   since a regexp would refuse the whole string.
 - `parse(input, trace: true)` attaches a trace of every attempt to the
   result (see [Tracing a parse](#tracing-a-parse)).
+- `parse(input, trivia: true)` lists the text the parse skipped (see
+  [Keeping the trivia](#keeping-the-trivia)).
 - `parse!`, the instance methods, `Birman.parse` (which takes
-  `consume:`, `offset:` and `trace:` but not `root:`, since its matcher
-  is the only rule) and generated parsers take the same options, except
-  that generated parsers don't take `trace:`.
+  `consume:`, `offset:`, `trace:` and `trivia:` but not `root:`, since
+  its matcher is the only rule) and generated parsers take the same
+  options, except that generated parsers don't take `trace:` or
+  `trivia:`.
 - `Failure#message(formatter)` takes anything with `#call(failure)`
 - `Failure#errors` lists every error a parse that recovered found, and
   `Failure#value` is the tree it built around them (see
@@ -1219,7 +1285,10 @@ as any unknown option does). Its results are `Grammar.parse`'s, so trace
 a failure it reports with `Grammar.parse(input, trace: true)` on the
 grammar it came from. Tracing in the generated code would mean an
 instrumented copy of every rule, or a check in every one, costing the
-size and speed a generated parser is for.
+size and speed a generated parser is for. Nor does it take `trivia:`,
+for the same reason: get the trivia from `Grammar.parse(input,
+trivia: true)`, whose tree is the generated parser's. A grammar's
+`trivia` setting is left out of it.
 
 Nodes come out as plain classes under `<namespace>::BirmanRT::Node`,
 with the same fields, `span`, `==` and `inspect`. A grammar that

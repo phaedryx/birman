@@ -137,7 +137,9 @@ module Birman
     # can read it at its start for the price of an attr_reader.
     attr_reader :recovered, :log_mark
 
-    def record(node)
+    # to: where the parse picked up after it, past the node's span (see
+    # TriviaLog#record).
+    def record(node, _to = nil)
       (@recovered ||= []) << node
       @log_mark += 1
     end
@@ -186,6 +188,9 @@ module Birman
 
     # An untraced parse has no Trace (see TracingContext#trace).
     def trace = nil
+
+    # Nor, without trivia: true, any Trivia (see TriviaLog#trivia).
+    def trivia = nil
 
     # The captured stacks, for a matcher that reads or changes them (see
     # Capturing). A grammar whose rules show none runs this Context, so a

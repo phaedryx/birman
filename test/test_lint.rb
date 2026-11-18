@@ -61,6 +61,16 @@ class LintTest < Minitest::Test
     assert_equal ["root :start isn't a rule", "ignore :spacing isn't a rule"], g.lint.map(&:message)
   end
 
+  def test_lint_reports_an_undefined_trivia_rule
+    g = grammar do
+      trivia :gap, :top
+      rule(:top) { "x" }
+    end
+
+    assert_equal [%i[undefined_rule gap]], kinds(g.lint)
+    assert_equal ["trivia :gap isn't a rule"], g.lint.map(&:message)
+  end
+
   def test_lint_reports_a_rule_that_cant_be_built
     g = grammar { rule(:top) { operators(match(/\d/)) } }
 
