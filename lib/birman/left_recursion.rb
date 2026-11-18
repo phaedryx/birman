@@ -57,6 +57,21 @@ module Birman
       self
     end
 
+    # Do the rules use captured stacks (see Combinators#push)? A parse
+    # of them needs a capturing Context.
+    def captures?
+      return @captures if defined?(@captures)
+
+      @captures = @rules.each_value.any? { AST.capture(_1) }
+    end
+
+    # [rule, node]: the first rule using captured stacks, and the node
+    # that does, or nil.
+    def first_capture
+      @rules.each { |name, ast| node = AST.capture(ast) and return [name, node] }
+      nil
+    end
+
     # Can the rule match without consuming input? Undefined rules can't.
     def nullable?(name) = @nullable.key?(name)
 
@@ -88,6 +103,8 @@ module Birman
       in [:lexeme, inner]        then nullable_node?(inner)
       in [:text | :spanned, inner] then nullable_node?(inner)
       in [:upto, _] then true # the terminator may be right here
+      in [:pop | :peek | :drop, _] then true # what was pushed may be ""
+      in [:push | :scoped | :check_against, *] then nullable_node?(node.last) # a wrapper: inner is its last element
       # An inner that commits at its start fails there, so the sync search
       # starts here: it may stop here, or the input may end here.
       in [:recover, inner, _] then nullable_node?(inner) || commits_at_start?(inner)
@@ -132,6 +149,7 @@ module Birman
       in [:both, _, right] then commits_at_start?(right)
       in [:action | :quiet | :lexeme | :text | :spanned, inner] then commits_at_start?(inner)
       in [:label | :check, _, inner] then commits_at_start?(inner)
+      in [:push | :scoped | :check_against, *] then commits_at_start?(node.last) # a wrapper: inner is its last element
       else false # :str, :pat, lookaheads, :upto, :recover; a custom matcher's own AST
       end
     end
@@ -157,6 +175,7 @@ module Birman
       in [:text | :spanned, inner] then calls(inner)
       in [:upto, stop] then calls(stop) # tried first where it starts
       in [:recover, inner, sync] then calls(inner) + (commits_at_start?(inner) ? calls(sync) : [])
+      in [:push | :scoped | :check_against, *] then calls(node.last) # a wrapper: inner is its last element
       else []
       end
     end
@@ -212,7 +231,7 @@ module Birman
       in [:seq, _, parts] then leading(parts).all? { seedable?(_1, cycle) }
       in [:rep, 0, _, _] | [:rep, _, 0, _] | [:not, _] | [:upto, _] then true
       in [:recover, inner, _] then seedable?(inner, cycle)
-      in [:rep | :label | :check, *] | [:and | :action | :quiet | :lexeme, _]
+      in [:rep | :label | :check | :push | :check_against, *] | [:and | :action | :quiet | :lexeme | :scoped, _]
         seedable?(node.last, cycle) # a wrapper: its inner node is its last element
       in [:both, left, right] then seedable?(left, cycle) && seedable?(right, cycle)
       else true

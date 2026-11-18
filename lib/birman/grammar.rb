@@ -352,10 +352,19 @@ module Birman
       LeftRecursion.new(__analyzable_asts(entries), ignore: ignore_rule).check!
     end
 
-    # trace: true runs a TracingContext, chosen here once so that an
-    # untraced parse has no check for it anywhere.
+    # trace: true runs a TracingContext, and rules that use captured
+    # stacks a capturing one, chosen here once so that a parse without
+    # them has no check for them anywhere.
+    def __context_class(analysis, trace)
+      if analysis.captures?
+        trace ? CapturingTracingContext : CapturingContext
+      else
+        trace ? TracingContext : Context
+      end
+    end
+
     def __match_all(input, root, consume, analysis, from, trace) # rubocop:disable Metrics
-      ctx = (trace ? TracingContext : Context).new(input, self, ignore_rule, analysis, from)
+      ctx = __context_class(analysis, trace).new(input, self, ignore_rule, analysis, from)
       result = Ref.new(root).match(ctx, ctx.start)
       if result && (!consume || result.pos == input.bytesize)
         if (errors = ctx.recovered) && !errors.empty?

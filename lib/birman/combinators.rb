@@ -237,6 +237,43 @@ module Birman
     # value = "inner's value (inner's .as name passes outward)"
     def between(open, close, inner) = Pick.new([lit(open), Birman.coerce(inner), lit(close)], 1)
 
+    # --- Captured stacks ---
+    #
+    # Named stacks of values matched earlier, for what must match against
+    # them later: a heredoc's terminator, an XML close tag, a raw string's
+    # hashes, indentation. Every failure, backtrack and lookahead takes
+    # back the pushes and pops made in it, and a rule is memoized per
+    # state of the stacks. These four names are kept together so they
+    # can be renamed at once.
+
+    # [method.push]
+    # params = ["stack: Symbol", "m: String | Regexp | Matcher"]
+    # returns = "Matcher for m that pushes m's value onto stack"
+    # value = "m's value (m's .as name passes outward)"
+    def push(stack, m) = Push.new(stack, lit(m))
+
+    # [method.pop]
+    # params = ["stack: Symbol"]
+    # returns = "Matcher for the text on top of stack, exactly (raw, as str), which it pops"
+    # value = "the text"
+    # raises = ["ArgumentError (at parse time) when the top isn't a String"]
+    # notes = "Fails on an empty stack"
+    def pop(stack) = Pop.new(stack)
+
+    # [method.peek]
+    # params = ["stack: Symbol"]
+    # returns = "Matcher for the text on top of stack, exactly (raw, as str), leaving it there"
+    # value = "the text"
+    # raises = ["ArgumentError (at parse time) when the top isn't a String"]
+    # notes = "Fails on an empty stack"
+    def peek(stack) = Peek.new(stack)
+
+    # [method.drop]
+    # params = ["stack: Symbol"]
+    # returns = "Matcher that pops stack's top, consuming nothing; it fails on an empty stack"
+    # value = "nil"
+    def drop(stack) = Drop.new(stack)
+
     # [method.parens]
     # params = ["inner: Matcher"]
     # returns = "between(\"(\", \")\", inner)"
