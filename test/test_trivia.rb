@@ -173,6 +173,21 @@ class TestTrivia < Minitest::Test
     assert_equal([[1, 2], [3, 4], [5, 6], [7, 8]], result.trivia.map { [_1.from, _1.to] })
   end
 
+  # Comments between the operands of a rule grown over several rounds,
+  # through a second left-recursive level: each kept once, in order.
+  def test_left_recursion_with_comments_across_rounds
+    g = Class.new(Lets) do
+      rule(:program) { sum }
+      rule(:sum)     { either(seq(sum, "-", product), product) }
+      rule(:product) { either(seq(product, "*", integer), integer) }
+    end
+    input = "1 # a\n- 2 * # b\n3 - 4 # c\n* 5 # d\n"
+    result = g.parse(input, trivia: true)
+    assert_equal g.parse(input), result
+    assert_equal [" # a\n", " ", " ", " # b\n", " ", " ", " # c\n", " ", " # d\n"], texts(result)
+    assert_equal input, weave(strip(input, result.trivia), result.trivia)
+  end
+
   # --- the trivia setting ---
 
   def test_a_trivia_rule_s_matches_count
