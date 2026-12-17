@@ -59,6 +59,43 @@ class CapturesTest < Minitest::Test
     assert_equal ["<<", "EOS", "\n", "a\nEO\nb", "\n", "EOS"], g.parse!("<<EOS\na\nEO\nb\nEOS")
   end
 
+  # pop matches its text and no more, so the terminator checks that the
+  # line ends there (the README's heredoc).
+  def test_a_heredoc_line_that_only_starts_with_the_terminator_doesnt_end_it
+    g = grammar do
+      rule(:top)        { seq(heredoc, match(/\n?/)) }
+      rule(:heredoc)    { seq(str("<<"), push(:hd, match(/[A-Z]+/)), str("\n"), only(upto(terminator)), terminator) }
+      rule(:terminator) { seq(str("\n"), pop(:hd), match(/(?=\n|\z)/)) }
+    end
+    assert_equal ["a\nFOOBAR\nb", ""], g.parse!("<<FOO\na\nFOOBAR\nb\nFOO")
+    assert_equal %W[a\nFOOBAR\nb \n], g.parse!("<<FOO\na\nFOOBAR\nb\nFOO\n")
+    refute g.parse("<<FOO\na\nFOOBAR").success?
+  end
+
+  # The README's fence: long enough, and alone on its line.
+  def test_a_fence_closes_only_at_a_long_enough_line_of_backticks_alone
+    g = grammar do
+      rule(:top)     { seq(push(:fence, match(/`{3,}/)), only(upto(closing)), closing) }
+      rule(:closing) { seq(str("\n"), ticks.check(:closes?, "a closing fence", against: :fence), drop(:fence)) }
+      rule(:ticks)   { match(/`{3,}(?=\n|\z)/) }
+      define_method(:closes?) { |fence, stack| fence.size >= stack.last.size }
+    end
+    assert_equal "\nx\n```\n````ruby\ny", g.parse!("````\nx\n```\n````ruby\ny\n`````")
+  end
+
+  def test_pop_skips_no_spacing_unless_its_a_lexeme
+    tags = lambda do |close|
+      grammar(:element) do
+        ignore :spacing
+        rule(:element)     { seq("<", push(:tag, match(/\w+/)), ">", "</", close == :raw ? pop(:tag) : close_tag, ">") }
+        lexeme(:close_tag) { pop(:tag) }
+      end
+    end
+    assert_equal 6, tags[:raw].parse("<a></a >").pos
+    assert_equal ["<", "a", ">", "</", "a", ">"], tags[:lexeme].parse!("<a></a >")
+    refute tags[:lexeme].parse("<a></b >").success?
+  end
+
   def test_push_passes_its_value_and_name_through
     g = grammar { rule(:top) { seq(push(:n, match(/\d+/)).as(:n), str("-"), pop(:n).as(:again)) } }
     assert_equal({ n: "12", again: "12" }, g.parse!("12-12"))

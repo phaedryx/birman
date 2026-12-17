@@ -886,10 +886,22 @@ rule(:element) { seq("<", push(:tag, name), ">", content, "</", pop(:tag), ">") 
 rule(:raw)     { seq(str("r"), push(:hashes, match(/#*/)), str('"'), upto(close), close) }
 rule(:close)   { seq(str('"'), pop(:hashes)) }
 rule(:heredoc) { seq(str("<<"), push(:hd, match(/[A-Z]+/)), str("\n"), upto(terminator), terminator) }
-rule(:terminator) { seq(str("\n"), pop(:hd)) }
+rule(:terminator) { seq(str("\n"), pop(:hd), match(/(?=\n|\z)/)) }
 ```
 
-`<a><b>x</c></a>` fails at the `c`, expecting `"b"`.
+`<a><b>x</c></a>` fails at the `c`, expecting `"b"`. The heredoc's
+terminator checks for the end of the line because `pop` matches its
+text and no more: without it, a line reading `FOOBAR` would end
+`<<FOO`. The close tag needs no such check, since a `">"` has to
+follow.
+
+`pop` and `peek` skip no spacing, so with an `ignore` rule `</a >`
+fails at the space. Make the pop a `lexeme` to allow it:
+
+```ruby
+rule(:element)     { seq("<", push(:tag, name), ">", content, "</", close_tag, ">") }
+lexeme(:close_tag) { pop(:tag) }
+```
 
 - `push(:tag, x)` matches `x` and pushes its value onto the stack
   `:tag`, so `x.text` pushes the text it matched. Its value (and `.as`
@@ -911,7 +923,8 @@ and the stack, a frozen Array, bottom first (`[]` when it's empty):
 
 ```ruby
 rule(:fence)   { seq(push(:fence, match(/`{3,}/)), upto(closing), closing) }
-rule(:closing) { seq(str("\n"), match(/`{3,}/).check(:closes?, "a closing fence", against: :fence), drop(:fence)) }
+rule(:closing) { seq(str("\n"), ticks.check(:closes?, "a closing fence", against: :fence), drop(:fence)) }
+rule(:ticks)   { match(/`{3,}(?=\n|\z)/) }   # alone on the line: "```ruby" closes nothing
 
 def closes?(fence, stack) = fence.size >= stack.last.size
 ```
