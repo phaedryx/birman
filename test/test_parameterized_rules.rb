@@ -238,6 +238,42 @@ class ParameterizedRulesTest < Minitest::Test
     assert_equal([%i[invalid_rule top]], g.lint.map { [_1.kind, _1.rule] })
   end
 
+  # The push is only in the argument: no rule's own AST shows it.
+  def test_lint_counts_a_push_passed_as_an_argument
+    g = grammar do
+      rule(:top)  { seq(only(wrap(push(:mark, match(/#+/)))), pop(:mark)) }
+      rule(:wrap) { |x| seq("<", only(x), ">") }
+    end
+
+    assert_empty g.lint
+    assert_equal Birman::Success.new("##"), g.parse("<##>##")
+    assert_equal 4, g.parse("<##>#").pos
+  end
+
+  def test_lint_doesnt_judge_stacks_when_an_argument_is_a_custom_matcher
+    custom = Class.new do
+      include Birman::Matcher
+
+      def match(_ctx, _pos) = nil
+    end
+    g = grammar do
+      rule(:top)  { seq(wrap(custom.new), pop(:mark)) }
+      rule(:wrap) { |x| x }
+    end
+
+    assert_empty(g.lint.select { _1.kind == :unpushed_stack })
+  end
+
+  def test_an_instance_is_memoized_per_state_of_the_captured_stacks
+    g = grammar do
+      rule(:top)   { either(seq(fence("-"), "!"), fence("=")) }
+      rule(:fence) { |mark| seq(push(:mark, match(/[a-z]/)), mark, either(fence(mark), "."), pop(:mark)) }
+    end
+
+    assert_equal Birman::Success.new(["a", "=", ["b", "=", ".", "b"], "a"]), g.parse("a=b=.ba")
+    assert_equal 6, g.parse("a=b=.bb").pos
+  end
+
   def test_railroad_draws_the_template_and_links_instances_to_it
     g = wrapped_grammar
     html = g.to_html

@@ -10,6 +10,8 @@ module Birman
   #   [:check, name, inner]  [:quiet, inner]  [:lexeme, inner]
   #   [:text, inner]  [:spanned, inner]  [:upto, stop]
   #   [:recover, inner, to]  [:param, name]
+  #   [:push, stack, inner]  [:pop, stack]  [:peek, stack]  [:drop, stack]
+  #   [:scoped, inner]  [:check_against, name, stack, inner]
   #
   # [:param, name] is a parameterized rule's parameter, only in the
   # template introspection shows it as (see Grammar#__template); a call
@@ -28,6 +30,27 @@ module Birman
       case node
       in [:ref, name] then [name]
       in Array then node.flat_map { refs(_1) }.uniq
+      else []
+      end
+    end
+
+    CAPTURES = %i[push pop peek drop scoped check_against].freeze
+
+    # The first node in an AST that uses captured stacks, or nil.
+    def capture(node)
+      return unless node.is_a?(Array)
+      return node if CAPTURES.include?(node.first)
+
+      node.each { |child| found = capture(child) and return found }
+      nil
+    end
+
+    # Each [kind, stack] that node uses: pushes, pops and the rest.
+    def stacks(node)
+      case node
+      in [:push | :pop | :peek | :drop => kind, Symbol => stack, *rest] then [[kind, stack], *stacks(rest)]
+      in [:check_against, _, stack, inner] then [[:check_against, stack], *stacks(inner)]
+      in Array then node.flat_map { stacks(_1) }
       else []
       end
     end
@@ -77,6 +100,10 @@ module Birman
       in [:lexeme, inner]    then expr(inner, prec)
       in [:text | :spanned, inner] then expr(inner, prec)
       in [:recover, inner, _] then expr(inner, prec)
+      in [:scoped, inner]    then expr(inner, prec)
+      in [:check_against, _, _, inner] then expr(inner, prec)
+      in [:push, stack, inner] then "push(#{stack}, #{expr(inner, CHOICE)})"
+      in [:pop | :peek | :drop => op, stack] then "#{op}(#{stack})"
       in [:both, [:not, guard], right]
         wrap("!#{expr(guard, ATOM)} #{expr(right, PREFIX)}", prec > SEQ)
       in [:choice, alts]     then wrap(alts.map { expr(_1, SEQ) }.join(" / "), prec > CHOICE)

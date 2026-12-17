@@ -29,7 +29,8 @@ module Birman
       # its own faster way, and a custom matcher's insides are its own.
       KINDS = { Choice => :choice, Seq => :seq, Pick => :seq, Rep => :rep, SepBy => :sep_by,
                 Operators => :operators, Maybe => :maybe, Label => :label, Check => :check,
-                Quiet => :quiet, Not => :not, And => :and, Both => :both, Recover => :recover }.freeze
+                Quiet => :quiet, Not => :not, And => :and, Both => :both, Recover => :recover,
+                Push => :push, Scoped => :scoped }.freeze
 
       # With fold, a rule's body that is a seq or a choice (seen through
       # transparent wrappers) gets no node: its parts or alternatives are
@@ -79,19 +80,21 @@ module Birman
 
       # The text a node is shown as: its EBNF, but sep_by and operators
       # as written, since their EBNF is long, and label, check and quiet
-      # as themselves.
-      def describe(matcher)
+      # as themselves, and push as its stack.
+      def describe(matcher) # rubocop:disable Metrics
         case matcher
         when SepBy
           args = [matcher.item, matcher.sep].map { ebnf(_1) }
           args << "trailing: true" if matcher.trailing
           "#{matcher.min.zero? ? "sep_by" : "sep_by1"}(#{args.join(", ")})"
         when Operators then "operators(#{ebnf(matcher.operand)})"
-        # These three get a node of their own over their inner matcher's,
+        # These get a node of their own over their inner matcher's,
         # so they're shown as what they add to it.
         when Label then "label #{matcher.name.inspect}"
         when Check then "check :#{matcher.method_name}"
         when Quiet then "quiet"
+        when Push then "push :#{matcher.stack}"
+        when Scoped then "scoped"
         else ebnf(matcher)
         end
       end

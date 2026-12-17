@@ -146,6 +146,10 @@ puts Lists.parse("[1, [2, x], []]").message
 | `.label("name")`              | "expected name" in errors                            |
 | `.recover(to: ";")`           | on failure, record the error and carry on from the next `;` (see [Recovering from errors](#recovering-from-errors)) |
 | `.quiet`                      | never mention in errors                              |
+| `push(:tag, x)`, `pop(:tag)`  | push `x`'s value on a stack; match its top and pop it (see [Matching what came before](#matching-what-came-before)) |
+| `peek(:tag)`, `drop(:tag)`    | match the top and keep it; pop it without matching   |
+| `.check(:name, "label", against: :tag)` | a check that also gets the stack            |
+| `.scoped`                     | the stacks are as they were once it has matched      |
 
 Rules can be left-recursive, written the way a textbook grammar writes
 left-associative operators (see [Left recursion](#left-recursion)):
@@ -647,6 +651,12 @@ Its kinds:
   would: `"<"` before `"<="`, or `"x"` twice. A word-like literal ends at
   a word boundary, so `"in"` before `"int"` is fine.
 
+- `:unpushed_stack`: a `pop`, `peek`, `drop` or `check(against:)` of a
+  stack no rule pushes onto (see
+  [Matching what came before](#matching-what-came-before)), which
+  always fails or sees `[]`. Not reported when a rule is a custom
+  matcher, which might push.
+
 It reports only what it can show from the rules' ASTs, so every problem
 is real but not every mistake is found: a regexp, a lookahead, a
 custom matcher or a `.check` before an alternative isn't compared.
@@ -918,6 +928,100 @@ It's `seq(t.absent, any).rep` (as Citrus's `~"*/"` is), without trying
 the first `t`, so nested comments (`/* /* */ */`) need a rule of their
 own.
 
+## Matching what came before
+
+A heredoc ends with the word it started with, an XML close tag repeats
+its open tag's name, and a raw string `r##"..."##` closes with as many
+`#` as it opened with. A regexp can't say that, and nor can a rule on
+its own: what it should match depends on what was matched before.
+Push what matters onto a named stack, and match against it later:
+
+```ruby
+rule(:element) { seq("<", push(:tag, name), ">", content, "</", pop(:tag), ">") }
+rule(:raw)     { seq(str("r"), push(:hashes, match(/#*/)), str('"'), upto(close), close) }
+rule(:close)   { seq(str('"'), pop(:hashes)) }
+rule(:heredoc) { seq(str("<<"), push(:hd, match(/[A-Z]+/)), str("\n"), upto(terminator), terminator) }
+rule(:terminator) { seq(str("\n"), pop(:hd), match(/(?=\n|\z)/)) }
+```
+
+`<a><b>x</c></a>` fails at the `c`, expecting `"b"`. The heredoc's
+terminator checks for the end of the line because `pop` matches its
+text and no more: without it, a line reading `FOOBAR` would end
+`<<FOO`. The close tag needs no such check, since a `">"` has to
+follow.
+
+`pop` and `peek` skip no spacing, so with an `ignore` rule `</a >`
+fails at the space. Make the pop a `lexeme` to allow it:
+
+```ruby
+rule(:element)     { seq("<", push(:tag, name), ">", content, "</", close_tag, ">") }
+lexeme(:close_tag) { pop(:tag) }
+```
+
+- `push(:tag, x)` matches `x` and pushes its value onto the stack
+  `:tag`, so `x.text` pushes the text it matched. Its value (and `.as`
+  name) is `x`'s.
+- `pop(:tag)` matches the text on top of the stack, exactly, as `str`
+  does (no spacing skipped), and pops it; its value is that text. Where
+  the input differs, the error expects the text (`expected "b"`).
+  `peek(:tag)` matches it without popping. A top that isn't a String
+  raises `ArgumentError` when it's reached.
+- `drop(:tag)` pops the top without matching anything.
+- All three fail on an empty stack, expecting nothing of their own.
+- Stacks are named, so a heredoc inside a tag doesn't disturb the tag,
+  and they start empty.
+
+When the match isn't equality (a closing fence of at least as many
+backticks as the opening one, a line indented deeper than the last),
+give `.check` the stack too, with `against:`. Its method gets the value
+and the stack, a frozen Array, bottom first (`[]` when it's empty):
+
+```ruby
+rule(:fence)   { seq(push(:fence, match(/`{3,}/)), upto(closing), closing) }
+rule(:closing) { seq(str("\n"), ticks.check(:closes?, "a closing fence", against: :fence), drop(:fence)) }
+rule(:ticks)   { match(/`{3,}(?=\n|\z)/) }   # alone on the line: "```ruby" closes nothing
+
+def closes?(fence, stack) = fence.size >= stack.last.size
+```
+
+Captures follow the parse, not the order things were tried in:
+
+- **Backtracking takes them back.** A push or pop inside an alternative
+  that fails, a `rep` pass that's dropped, a `.check` that rejects, or
+  anything a commit unwinds through is undone, as if it never matched.
+- **Lookaheads only read.** `.absent`, `.present`, `&` and `upto`'s
+  terminator see the stacks as they are and leave them so, which is
+  what lets `upto(seq(str('"'), peek(:hashes)))` find the end. (So a
+  push inside one is gone when it ends: push what you consume.)
+- **`recover`** carries on with the stacks as they were where it
+  started, when it recovers.
+- **`.scoped`** puts the stacks back as they were once its matcher has
+  matched, so nothing it pushes leaks into what follows:
+  `seq(push(:ind, level), body).scoped`.
+- **Memoization.** A rule's match can depend on the stacks, so a rule is
+  memoized per state of them: one tried again at the same position with
+  the same stacks is answered from the memo (and leaves them as its first
+  match did), and with different ones is tried afresh.
+- **Left recursion.** A left-recursive rule can use captures anywhere
+  but before its call to itself: `seq(push(:x, str("")), expr, "+", term)`
+  raises `ArgumentError` on the first parse that gets there, since its
+  growth would start from a different state every round. Captures in
+  what follows the call (a heredoc inside a `term`) are fine.
+
+A grammar whose rules (and ignore rule) use none of these parses
+exactly as it would without them, at the same speed: the stacks are
+part of the parse only when the rules use them. A custom matcher that
+uses them must say so in its `to_ast` (with one of these nodes), or it
+raises `ArgumentError` when it runs. `to_ebnf` shows them as
+`push(tag, name)`, `pop(tag)`, `peek(tag)` and `drop(tag)`, and leaves
+out `scoped` and the check, as it does any check. A trace (see
+[Tracing a parse](#tracing-a-parse)) gives a push and a `scoped` lines
+of their own, `push :tag` and `scoped`, over what they matched. Generated parsers
+don't support them yet (see [Generating a parser](#generating-a-parser)).
+
+`push`, `pop`, `peek` and `drop` are combinators, so, like `match` and
+`upto`, they can't be rule names.
+
 ## Pieces
 
 - `Birman::Rules`: `Whitespace`, `Comments`, `Numbers`, `Strings`,
@@ -1056,7 +1160,9 @@ phrase the check's errors use) and labels inside a rule are dashed
 boxes captioned with what they are. `upto("*/")` is a dashed "text up
 to" box around `"*/"`, drawn as a lookahead because it finds the
 terminator without taking it, so `seq("/*", upto("*/"), "*/")` shows
-`"*/"` twice. A node type the renderer doesn't know, such as one a
+`"*/"` twice. `pop(:tag)`, `peek(:tag)` and `drop(:tag)` are boxes
+saying so, `push(:tag, x)` a box captioned "push tag" around `x`, and
+`.check(..., against: :tag)` a check captioned with its stack. A node type the renderer doesn't know, such as one a
 newer matcher adds, is a box naming the type rather than an error, and
 `either()` with no alternatives is a box saying it never matches. A
 rule's own label is its name in errors, so the page shows it beside
@@ -1131,6 +1237,10 @@ out, a new one each time, as in Ruby. The generator raises `Birman::Compiler::Er
 the rule, for what it can't translate faithfully:
 
 - `.map { }` blocks (their source is lost) and custom matcher classes
+- captured stacks (`push`, `pop`, `peek`, `drop`, `.scoped` and
+  `.check` with `against:`, see
+  [Matching what came before](#matching-what-came-before)), not yet:
+  the error names the first rule that uses one
 - regexps using `\A`, `^`, lookbehind, or `\b`/`\B` at their start:
   the generated parser scans from the current position, where those
   would see less of the input than the interpreter's do (not `upto`'s,

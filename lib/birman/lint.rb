@@ -13,15 +13,18 @@ module Birman
   # purpose = "Grammar#lint's checks"
   # collaborators = ["Grammar (matcher_for, rules)", "AST"]
   module Lint
-    # kind is :undefined_rule, :invalid_rule, :unreachable_rule or
-    # :shadowed_alternative; rule is the rule it's about.
+    # kind is :undefined_rule, :invalid_rule, :unreachable_rule,
+    # :shadowed_alternative or :unpushed_stack; rule is the rule it's about.
     Problem = Data.define(:kind, :rule, :message) do
       def to_s = message
     end
 
     # Wrappers that change a match's value or its errors, not whether
     # or how far it matches.
-    TRANSPARENT = %i[action label quiet text spanned lexeme].freeze
+    TRANSPARENT = %i[action label quiet text spanned lexeme push scoped].freeze
+
+    # How a problem names what a rule does with a stack.
+    STACK_USES = { pop: "pops", peek: "peeks at", drop: "drops", check_against: "checks against" }.freeze
 
     module_function
 
@@ -40,6 +43,32 @@ module Birman
         raise unless custom_matcher?(e)
       end
       problems.concat(unreachable(grammar, asts))
+      problems.concat(unpushed(grammar, asts))
+    end
+
+    # Pops, peeks, drops and checks against: of a stack no rule pushes
+    # onto, which always fail (or see []). A push may be in an argument
+    # of a parameterized rule, which no rule's own AST shows. Nothing when
+    # a rule or an argument has no AST (a custom matcher), since it may push.
+    def unpushed(grammar, asts)
+      return [] unless asts.size == grammar.rules.size && (pushed = pushed(grammar, asts))
+
+      uses = asts.transform_values { AST.stacks(_1).uniq }
+      uses.flat_map do |name, used|
+        used.filter_map do |kind, stack|
+          next if kind == :push || pushed.include?(stack)
+
+          Problem.new(:unpushed_stack, name, "rule :#{name} #{STACK_USES.fetch(kind)} :#{stack}, which nothing pushes")
+        end
+      end
+    end
+
+    # The stacks the rules, and the arguments they pass, push onto, or
+    # nil when an argument has no AST.
+    def pushed(grammar, asts)
+      AST.stacks([*asts.values, *grammar.__argument_asts]).filter_map { |kind, stack| stack if kind == :push }
+    rescue NoMethodError => e
+      raise unless custom_matcher?(e)
     end
 
     def settings(grammar)

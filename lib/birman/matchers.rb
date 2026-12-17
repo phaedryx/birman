@@ -116,11 +116,16 @@ module Birman
     # A rejection is an ordinary failure where self began, so a choice
     # backtracks past it (and a later alternative that gets further
     # owns the error) unless an enclosing seq has committed.
+    # With against:, the method also gets a captured stack (see
+    # Combinators#push), so it can compare the value with what was
+    # matched before: a closing fence at least as long as the opening one.
     # [method.check]
-    # params = ["method_name: Symbol, a grammar instance method taking one argument", "name: String"]
+    # params = ["method_name: Symbol, a grammar instance method taking one argument (two with against:)",
+    #           "name: String", "against: Symbol | nil, a captured stack the method gets too"]
     # returns = "self, failing as \"expected <name>\" when grammar.method_name(self's value) is falsy"
     # value = "self's value (self's .as name is kept)"
-    def check(method_name, name) = Check.new(self, method_name, name)
+    # notes = "With against:, the method is called with the value and the stack, a frozen Array, bottom first"
+    def check(method_name, name, against: nil) = Check.new(self, method_name, name, against)
 
     # Replace the value with a constant: lit("null").means(nil). The
     # same object comes back from every match.
@@ -202,6 +207,13 @@ module Birman
     # returns = "Matcher whose value is Birman::Spanned(value:, span:) (self's .as name is kept)"
     # value = "Spanned(self's value, its Span); a maybe that matched nothing gives Spanned(nil, an empty span)"
     def spanned = SpannedMatcher.new(self)
+
+    # Keep the captured stacks to self: once self matches, they're back
+    # to what they were before it (see Combinators#push).
+    # [method.scoped]
+    # returns = "self, with the captured stacks restored once it matches"
+    # value = "self's value (self's .as name is kept)"
+    def scoped = Scoped.new(self)
 
     # The name given by #as, seen through wrappers like labels.
     def capture_key = nil
@@ -343,7 +355,7 @@ module Birman
       case part
       when Seq then part.only_at ? names_inside(part.parts[part.only_at]) : part.parts.filter_map(&:capture_key)
       when Pick then names_inside(part.parts[part.index])
-      when Label, Quiet, Lexeme, Check, Maybe, Recover then names_inside(part.inner)
+      when Label, Quiet, Lexeme, Check, Maybe, Recover, Push, Scoped then names_inside(part.inner)
       when Rep then names_inside(part.inner)
       when SepBy then names_inside(part.item)
       when Both then names_inside(part.right)
@@ -657,13 +669,19 @@ module Birman
   # stopping point, say) and report only its own name. Over a subtree
   # that recovered from an error the predicate isn't asked, as with
   # Transform, and passes.
-  Check = Data.define(:inner, :method_name, :name) do
+  # With against, the predicate gets the stack too (see Matcher#check),
+  # as it was when inner matched. A rejection takes back what inner
+  # pushed and popped.
+  Check = Data.define(:inner, :method_name, :name, :against) do
     include Matcher
+
+    def initialize(inner:, method_name:, name:, against: nil) = super
 
     def match(ctx, pos)
       mark = ctx.log_mark
       result = ctx.isolate(pos) { inner.match(ctx, pos) }
-      if result && !ctx.recovered_since?(mark) && !ctx.grammar.__send__(method_name, result.value)
+      if result && !ctx.recovered_since?(mark) && !accepts?(ctx, result.value)
+        ctx.rollback(mark)
         return ctx.fail_at(pos, name)
       end
 
@@ -671,8 +689,16 @@ module Birman
       result
     end
 
-    def to_ast = [:check, name, inner.to_ast]
+    def to_ast = against ? [:check_against, name, against, inner.to_ast] : [:check, name, inner.to_ast]
     def capture_key = inner.capture_key
+
+    private
+
+    def accepts?(ctx, value)
+      return ctx.grammar.__send__(method_name, value) unless against
+
+      ctx.grammar.__send__(method_name, value, ctx.captured(self).stack(against))
+    end
   end
 
   # See Matcher#as. Passes the value through; the enclosing Seq reads
