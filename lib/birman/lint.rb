@@ -35,7 +35,7 @@ module Birman
       problems = settings(grammar)
       asts = {}
       grammar.rules.each do |name|
-        asts[name] = grammar.matcher_for(name).to_ast
+        asts[name] = grammar.__rule_ast(name)
         problems.concat(shadowed(name, asts[name], grammar))
       rescue ArgumentError => e
         problems << Problem.new(e.cause.is_a?(NameError) ? :undefined_rule : :invalid_rule, name, e.message)
@@ -47,13 +47,13 @@ module Birman
     end
 
     # Pops, peeks, drops and checks against: of a stack no rule pushes
-    # onto, which always fail (or see []). Nothing when a rule has no AST
-    # (a custom matcher), since it may push.
+    # onto, which always fail (or see []). A push may be in an argument
+    # of a parameterized rule, which no rule's own AST shows. Nothing when
+    # a rule or an argument has no AST (a custom matcher), since it may push.
     def unpushed(grammar, asts)
-      return [] unless asts.size == grammar.rules.size
+      return [] unless asts.size == grammar.rules.size && (pushed = pushed(grammar, asts))
 
       uses = asts.transform_values { AST.stacks(_1).uniq }
-      pushed = uses.values.flatten(1).filter_map { |kind, stack| stack if kind == :push }
       uses.flat_map do |name, used|
         used.filter_map do |kind, stack|
           next if kind == :push || pushed.include?(stack)
@@ -61,6 +61,14 @@ module Birman
           Problem.new(:unpushed_stack, name, "rule :#{name} #{STACK_USES.fetch(kind)} :#{stack}, which nothing pushes")
         end
       end
+    end
+
+    # The stacks the rules, and the arguments they pass, push onto, or
+    # nil when an argument has no AST.
+    def pushed(grammar, asts)
+      AST.stacks([*asts.values, *grammar.__argument_asts]).filter_map { |kind, stack| stack if kind == :push }
+    rescue NoMethodError => e
+      raise unless custom_matcher?(e)
     end
 
     def settings(grammar)
@@ -87,15 +95,19 @@ module Birman
 
     # The names reachable from queue, or nil if one of them is a rule
     # with no AST in asts (it couldn't be built, or is a custom matcher),
-    # whose references can't be known.
+    # whose references can't be known. A parameterized rule is reached
+    # through its instances, whose own ASTs say what they reach.
     def reached(grammar, asts, queue)
       seen = []
       while (name = queue.shift)
         next if seen.include?(name)
-        return if grammar.rule?(name) && !asts[name]
 
-        seen << name
-        queue.concat(AST.refs(asts[name]))
+        rule = grammar.__rule_of(name)
+        ast = rule == name ? asts[name] : rule_ast(grammar, name, [])
+        return if (grammar.rule?(name) || rule != name) && !ast
+
+        seen.push(name, rule)
+        queue.concat(AST.refs(ast))
       end
       seen
     end
@@ -178,10 +190,10 @@ module Birman
       end
     end
 
-    # The rule's AST, or nil for a rule seen already (a cycle), an
-    # undefined one, or one that can't be built or has no AST.
+    # The rule's (or instance's) AST, or nil for a rule seen already (a
+    # cycle), an undefined one, or one that can't be built or has no AST.
     def rule_ast(grammar, name, seen)
-      return if seen.include?(name) || !grammar.rule?(name)
+      return if seen.include?(name) || !(grammar.rule?(name) || grammar.__rule_of(name) != name)
 
       grammar.matcher_for(name).to_ast
     rescue ArgumentError

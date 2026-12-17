@@ -500,6 +500,61 @@ itself start with a prefix token.
 `infix(operand, "+", "-", node: BinOp)` is the one-level shorthand for
 `operators(operand, { left: ["+", "-"], node: BinOp })`.
 
+## Parameterized rules
+
+A rule whose block takes parameters is a template, like Ohm's
+`ListOf<elem, sep>`. Each call passes it matchers:
+
+```ruby
+rule(:block)   { either(wrapped("(", ")"), wrapped("[", "]")) }
+rule(:wrapped) { |open, close| seq(open, commit, either(wrapped(open, close), "x"), close) }
+rule(:list)    { |item| either(seq(list(item), ",", item), item) }
+```
+
+Each distinct list of arguments is an instance, a rule of its own named
+after the call: `wrapped<"(", ")">`. That name is what errors, traces
+and EBNF show. An instance is memoized, left-recursive growth works on
+it (as for `list` above), and it's built only when something needs it.
+That's why a rule can call itself with its own parameters. A private
+helper method doing the same would recurse until the stack ran out.
+
+- Arguments are anything a matcher can be made from: a String (a
+  literal), a Regexp, a rule, another instance, or any matcher. They're
+  coerced, so `wrapped("(", ")")` and `wrapped(lit("("), lit(")"))` are
+  one instance. A parameter is a matcher too, so pass `str("'")` to get
+  raw text rather than a literal.
+- The block's parameters must be plain ones, `|open, close|`. Optional,
+  rest, keyword and block parameters raise `ArgumentError` when the rule
+  is defined. A call with the wrong number of arguments raises
+  `ArgumentError` when the rule that makes it is built: `rule :wrapped
+  takes 2 arguments (open, close), not 1`.
+- An instance that makes a new instance with bigger arguments,
+  `rule(:nest) { |x| either(x, nest(seq("(", x, ")"))) }`, would never
+  end. A chain of 64 such instances raises `ArgumentError` on the first
+  parse: `rule :nest calls itself with ever-larger arguments, so its
+  instances never end`.
+- `lexeme` takes parameters too, and an override can pass its arguments
+  on with `super(open, close)`.
+- A parameterized rule has no matcher of its own. `rule(:wrapped)` with
+  no block, `parse(root: :wrapped)` and `to_ruby(roots: [:wrapped])`
+  raise `ArgumentError` saying so.
+- `rules` and `rule?` know the rule (`:wrapped`), not its instances.
+  `to_ast`, `to_ebnf`, the railroad diagrams and `lint` show the rule
+  once, with its parameters in place of arguments. A parameter is
+  `[:param, :open]` in the AST, and a dashed box in a diagram:
+
+  ```
+  block                = wrapped<"(", ")"> / wrapped<"[", "]"> ;
+  wrapped<open, close> = open ~ (wrapped<open, close> / "x") close ;
+  ```
+
+  A call's box links to its rule's diagram. The rule counts as reached
+  (for the order of `to_ast` and for `lint`) when one of its instances
+  is. `lint` checks the rule's own alternatives, and reports a wrong
+  number of arguments as `:invalid_rule` on the rule that makes the call.
+- `to_ruby` generates each instance as a rule of its own (`ref_wrapped_i1`,
+  `ref_wrapped_i2`), so a generated parser gives what `parse` gives.
+
 ## Checks
 
 An action can only return a value, and raising escapes `parse`, so an
@@ -1051,10 +1106,12 @@ don't support them yet (see [Generating a parser](#generating-a-parser)).
 - `rule(:name)` with no block is the rule's matcher, built once: run it
   with `Birman.parse(matcher, input)`, or compose it with others. A
   name that isn't a rule raises `ArgumentError`, `undefined rule
-  :name`, and so does a rule whose matcher can't be built.
+  :name`, and so does a rule whose matcher can't be built or that takes
+  arguments (see [Parameterized rules](#parameterized-rules)).
 - `Grammar.to_ast` and `Grammar.to_ebnf` (on an instance too) cover
   every rule: the root, the ignore rule and what they reach, as each is
-  first used, then the rest in declaration order. `to_ebnf` lists the
+  first used, then the rest in declaration order. A parameterized rule
+  is listed once, with its parameters. `to_ebnf` lists the
   rest after a blank line, so the rules nothing reaches are easy to
   spot. A grammar with no root lists everything in declaration order.
 - `Grammar.to_svg(:rule)` and `Grammar.to_html` draw railroad diagrams

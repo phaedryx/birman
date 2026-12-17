@@ -52,6 +52,32 @@ module Examples
     def self.input(depth) = "#{"(" * depth}#{")" * depth}"
   end
 
+  # Parameterized rules: a recursive one called with two pairs of
+  # brackets, a left-recursive one, and one passed another's instance.
+  module Templates
+    # [(1, 2), [3]]; <a b, c>
+    class Grammar
+      include Birman::Grammar
+      include Birman::Rules::Whitespace
+
+      Pair = node(:left, :right)
+
+      root :items
+      ignore :spacing
+
+      rule(:items)   { sep_by(either(wrapped("(", ")"), wrapped("[", "]"), angle), ";") }
+      rule(:wrapped) { |open, close| seq(open, commit, only(list(either(wrapped(open, close), number))), close) }
+      rule(:list)    { |item| either(seq(list(item).as(:left), ",", item.as(:right)).to(Pair), item) }
+      rule(:angle)   { seq("<", only(list(words(match(/[a-z]+/)))), ">") }
+      rule(:words)   { |word| word.rep(1).text }
+      lexeme(:number) { match(/\d+/).action(:large_integer) }
+    end
+
+    FIXED = ["(1)", "((1, 2), 3)", "[[1], [2, 3]]", "(1, [2])", "<a b, c>", "(1); [2]; <x>", "(1", "(1,)", "[)", "",
+             "<a,>", "((1)", "<ab, c>"].freeze
+    TOKENS = ["(", ")", "[", "]", "<", ">", ",", ";", "1", "23", "a", "b c", " "].freeze
+  end
+
   # Numbers in any base, read by Grammar#large_integer: "ff", "16:ff",
   # "-0x_ff", '16:" ff\n"' (Integer's own syntax decides what's valid),
   # long enough to be Bignums.
@@ -552,7 +578,7 @@ module Examples
     [let(count), calc(count), left_calc(count), left_calc_commit(count), left_calc_indirect(count), lvalues(count),
      json(count), email(count), toml(count),
      numbers(count), cycles(count), mixed(count), dates(count), moments(count), defaults(count), select(count),
-     upto(count), recovering(count),
+     upto(count), recovering(count), templates(count),
      *one_type(count),
      *entries(count)]
   end
@@ -679,6 +705,12 @@ module Examples
     soup = Differential.fuzz(Cycles::TOKENS, rng, count, 8)
     inputs = ["!(5)7", "!x(#{"9" * 25})", "!((#{"9" * 25}))1", "!1", "(7)", "!", ""] + soup + soup.map { "!#{_1}" }
     Example.new("cycles", Cycles::Grammar, "CyclesCompiled", inputs)
+  end
+
+  def templates(count)
+    rng = Random.new(Integer(ENV.fetch("SEED", 1)))
+    inputs = Templates::FIXED + Differential.fuzz(Templates::TOKENS, rng, count, 8)
+    Example.new("templates", Templates::Grammar, "TemplatesCompiled", inputs)
   end
 
   def upto(count)

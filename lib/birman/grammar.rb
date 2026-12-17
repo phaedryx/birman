@@ -72,7 +72,8 @@ module Birman
       # params = ["name: Symbol", "block: the rule's body (omit to read the rule's matcher)"]
       # returns = "nil when defining; the rule's Matcher when reading"
       # raises = [
-      #   "ArgumentError for an undefined rule, one naming one, or one whose matcher can't be built, when reading"
+      #   "ArgumentError for an undefined rule, one naming one, or one whose matcher can't be built, when reading",
+      #   "ArgumentError for a rule that takes arguments, when reading (see Grammar#__instance)"
       # ]
       def rule(name, &) = block_given? ? super : instance.matcher_for(name)
 
@@ -238,23 +239,75 @@ module Birman
     def parse!(input, formatter: ErrorFormatter.new, **) = parse(input, **).value!(formatter)
 
     def matcher_for(name)
-      (@matchers ||= {})[name] ||= begin
-        body = :"__rule_#{name}"
+      (@matchers ||= {})[name] ||= __build(name) do
+        rule = __rule_of(name)
+        args = rule == name ? [] : @__instances[name].args
+        body = :"__rule_#{rule}"
         raise ArgumentError, "undefined rule :#{name}" unless respond_to?(body, true)
+        raise ArgumentError, __no_matcher(rule) if args.empty? && !self.class.rule_params(rule).empty?
 
-        Birman.coerce(send(body))
-      rescue NameError => e
-        raise unless __missing_rule?(e)
-
-        raise ArgumentError, "rule :#{name} refers to undefined rule :#{e.name}"
-      rescue RuntimeError => e
-        raise unless e.message.start_with?("implicit argument passing of super")
-
-        # A rule is a method made with define_method, so a bare super
-        # (no parentheses) can't pass the arguments on; Ruby refuses it.
-        raise ArgumentError, "rule :#{name} calls super without parentheses, which a rule can't, since rules " \
-                             "are methods made with define_method; write super() to call the rule it overrides"
+        Birman.coerce(send(body, *args))
       end
+    end
+
+    # Instances made from one another (each built by the one before)
+    # deeper than this are taken to never end: a rule calling itself
+    # with ever-larger arguments.
+    INSTANCE_DEPTH = 64
+
+    # A parameterized rule's instance: the rule, its arguments, the rule
+    # or instance whose matcher was being built when it was made (or
+    # nil), its name before any #2, and its number among the rule's.
+    Instance = Data.define(:rule, :args, :maker, :title, :number)
+
+    # Internal: what a call of a rule with arguments returns, a Ref to
+    # the rule's instance for them (see RuleSet#rule). The instance is a
+    # rule of its own, named after the call (wrapped<"(", ")">), so it's
+    # memoized, grown when left-recursive, traced and compiled as one;
+    # its matcher is built only when something needs it, so a rule can
+    # call itself with the same arguments. Arguments are coerced, so
+    # "(" and lit("(") give the same instance.
+    def __instance(rule, params, args)
+      unless args.size == params.size
+        raise ArgumentError, "rule :#{rule} takes no arguments, not #{args.size}" if params.empty?
+
+        raise ArgumentError, "rule :#{rule} takes #{params.size} argument#{"s" unless params.size == 1} " \
+                             "(#{params.join(", ")}), not #{args.size}"
+      end
+      args = args.map { Birman.coerce(_1) }
+      Ref.new((@__instance_names ||= {})[[rule, args]] ||= __new_instance(rule, args))
+    end
+
+    # Internal: the rule an instance was made from, or name itself.
+    def __rule_of(name) = @__instances&.[](name)&.rule || name
+
+    # Internal: the instance's number among its rule's, from 1, or nil
+    # for a name that isn't an instance. The compiler names it by this.
+    def __instance_number(name) = @__instances&.[](name)&.number
+
+    # Internal: the AST of every argument the calls made so far pass.
+    def __argument_asts = (@__instances || {}).values.flat_map(&:args).map(&:to_ast)
+
+    # Internal: a parameterized rule's body with a Param standing in for
+    # each argument, for showing it once rather than once per instance.
+    # Its calls of itself make an instance too (wrapped<open, close>).
+    def __template(name)
+      (@__templates ||= {})[name] ||= __build(name) do
+        Birman.coerce(send(:"__rule_#{name}", *self.class.rule_params(name).map { Param.new(_1) }))
+      end
+    end
+
+    # Internal: a rule's AST as introspection shows it: a parameterized
+    # rule's template's (see __template), any other's matcher's.
+    def __rule_ast(name)
+      self.class.rule_params(name).empty? ? matcher_for(name).to_ast : __template(name).to_ast
+    end
+
+    # Internal: a rule's name as to_ebnf shows it: with its parameters,
+    # wrapped<open, close>, when it has some.
+    def __rule_title(name)
+      params = self.class.rule_params(name)
+      params.empty? ? name : :"#{name}<#{params.join(", ")}>"
     end
 
     # Internal: the rule's matcher with Trace::Probes in it, for a traced
@@ -266,13 +319,17 @@ module Birman
     # { rule_name => ast } for every rule: those reachable from the root
     # (and the ignore rule) first, in first-use order, then the rest in
     # declaration order (see rules).
+    # A parameterized rule is there once, as its template (see
+    # __template), placed where its first instance is first used.
     def to_ast = __asts.reduce(:merge)
 
     # The grammar in PEG-flavored EBNF: the reachable rules, then, after
     # a blank line, any the root doesn't reach.
     # [method.to_ebnf]
     # returns = "String: one rule per line, the unreachable ones in a second block"
-    def to_ebnf = __asts.reject(&:empty?).map { EBNF.call(_1) }.join("\n\n")
+    def to_ebnf
+      __asts.reject(&:empty?).map { |asts| EBNF.call(asts.transform_keys { __rule_title(_1) }) }.join("\n\n")
+    end
 
     # What's wrong with the grammar, found without parsing anything (see
     # Lint): rules naming undefined rules, rules that can't be built,
@@ -291,7 +348,7 @@ module Birman
       rule ||= self.class.root or raise ArgumentError, "no rule given, and the grammar has no root"
       raise ArgumentError, "undefined rule #{rule.inspect}" unless rule?(rule)
 
-      Railroad.svg(rule, matcher_for(rule).to_ast)
+      Railroad.svg(rule, __linked(__rule_ast(rule)))
     end
 
     # Every rule's railroad diagram on one page, in to_ast order, with
@@ -299,7 +356,10 @@ module Birman
     # [method.to_html]
     # params = ["title: String = the grammar's class name"]
     # returns = "String: an HTML document"
-    def to_html(title: nil) = Railroad.html(*__asts, title: title || self.class.name || "Grammar")
+    def to_html(title: nil)
+      asts = __asts.map { |rules| rules.transform_values { __linked(_1) } }
+      Railroad.html(*asts, title: title || self.class.name || "Grammar")
+    end
 
     # The grammar's left-call analysis (see LeftRecursion), built on the
     # first parse or to_ruby. It raises then, and every time after, if
@@ -340,7 +400,87 @@ module Birman
     # the others in declaration order.
     def __asts
       reachable = self.class.root ? __reachable_asts { matcher_for(_1).to_ast } : {}
-      [reachable, (rules - reachable.keys).to_h { [_1, matcher_for(_1).to_ast] }]
+      reachable = reachable.keys.map { __rule_of(_1) }.uniq.to_h { [_1, reachable[_1] || __rule_ast(_1)] }
+      [reachable, (rules - reachable.keys).to_h { [_1, __rule_ast(_1)] }]
+    end
+
+    # An argument as an instance's name shows it: its EBNF, or its class
+    # for a custom matcher with no AST.
+    def __argument_text(arg)
+      EBNF.expr(arg.to_ast, EBNF::CHOICE)
+    rescue NoMethodError => e
+      raise unless e.name == :to_ast && e.receiver.is_a?(Matcher)
+
+      arg.class.name || arg.class.inspect
+    end
+
+    # yield, building rule name's matcher, with what goes wrong worded
+    # for the grammar's author. Instances made meanwhile were made by
+    # it (see __new_instance).
+    def __build(name)
+      (@__building ||= []).push(name)
+      yield
+    rescue NameError => e
+      raise unless __missing_rule?(e)
+
+      raise ArgumentError, "rule :#{name} refers to undefined rule :#{e.name}"
+    rescue RuntimeError => e
+      raise unless e.message.start_with?("implicit argument passing of super")
+
+      # A rule is a method made with define_method, so a bare super
+      # (no parentheses) can't pass the arguments on; Ruby refuses it.
+      raise ArgumentError, "rule :#{name} calls super without parentheses, which a rule can't, since rules " \
+                           "are methods made with define_method; write super() to call the rule it overrides"
+    ensure
+      @__building.pop
+    end
+
+    def __no_matcher(rule)
+      "rule :#{rule} takes arguments (#{self.class.rule_params(rule).join(", ")}), so it has no matcher of its own; " \
+        "call it from another rule"
+    end
+
+    # ast with each reference to an instance as [:ref, name, rule], for
+    # Railroad to link to the rule's diagram.
+    def __linked(ast)
+      case ast
+      in [:ref, name] if @__instances&.key?(name) then [:ref, name, __rule_of(name)]
+      in Array then ast.map { __linked(_1) }
+      else ast
+      end
+    end
+
+    # Is name a rule, or an instance of one?
+    def __rule_defined?(name) = @__instances&.key?(name) || respond_to?(:"__rule_#{name}", true)
+
+    # A new instance of rule for args, named after the call. Two
+    # argument lists that read alike (actions don't show) get #2, #3...
+    # An instance made while building another records it, so a chain of
+    # them past INSTANCE_DEPTH, which would never end, raises instead.
+    def __new_instance(rule, args)
+      instances = @__instances ||= {}
+      title = "#{rule}<#{args.map { __argument_text(_1) }.join(", ")}>"
+      maker = @__building&.last
+      if __instance_depth(maker) >= INSTANCE_DEPTH
+        raise ArgumentError, "rule :#{rule} calls itself with ever-larger arguments, so its instances never end " \
+                             "(#{maker} makes #{title}); pass it its own parameters, or other fixed ones"
+      end
+
+      name = title.to_sym
+      name = :"#{title}##{instances.count { _2.title == title } + 1}" if instances.key?(name)
+      instances[name] = Instance.new(rule:, args:, maker:, title:, number: instances.count { _2.rule == rule } + 1)
+      name
+    end
+
+    # How many instances name is at the end of a chain of, each made
+    # while building the one before: 0 for a rule or nil.
+    def __instance_depth(name)
+      depth = 0
+      while (instance = @__instances[name])
+        depth += 1
+        name = instance.maker
+      end
+      depth
     end
 
     def __left_recursion(entries)
@@ -399,7 +539,7 @@ module Birman
     # Context#memoize, and rules only it refers to aren't analyzed.
     def __analyzable_asts(entries = nil)
       __reachable_asts(entries) do |name|
-        next unless respond_to?(:"__rule_#{name}", true)
+        next unless __rule_defined?(name)
 
         matcher_for(name).to_ast
       rescue NoMethodError => e

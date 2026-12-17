@@ -1075,4 +1075,14 @@ module Birman
 
     def to_ast = [:ref, name]
   end
+
+  # A parameter of a parameterized rule, standing in for its argument
+  # when the rule is shown rather than parsed with (to_ast, to_ebnf,
+  # railroad, lint: see Grammar#__template). Nothing ever matches it.
+  Param = Data.define(:name) do
+    include Matcher
+
+    def match(_ctx, _pos) = raise(ArgumentError, "parameter #{name} of a rule template can't be matched")
+    def to_ast = [:param, name]
+  end
 end

@@ -5,7 +5,10 @@ module Birman
   #
   #   ("let")  rounded box   a literal ("select"i in any case)
   #   (/\d+/)  rounded box   a regexp, colored apart from literals
-  #   [expr]   square box    a rule, linking to its diagram (#rule-expr)
+  #   [expr]   square box    a rule, linking to its diagram (#rule-expr);
+  #                          a call of a parameterized one, wrapped<"(", ")">,
+  #                          [:ref, name, rule] here, links to its rule's
+  #   [open]   dashed square a parameterized rule's parameter
   #   ~        orange bar    commit: a failure past here is reported
   #
   # A choice stacks its alternatives in order, the first on the main
@@ -59,8 +62,8 @@ module Birman
       def draw(*) = ""
     end
 
-    # A literal, regexp or rule; css is its class: lit, pat, ref or
-    # unknown.
+    # A literal, regexp or rule; css is its class: lit, pat, ref, param
+    # or unknown.
     Box = Data.define(:text, :css, :href) do
       include Shape
 
@@ -69,8 +72,9 @@ module Birman
       def down = HALF
 
       def draw(x, y)
+        rx = %w[ref param].include?(css) ? 0 : HALF
         shape = %(<rect class="#{css}" x="#{x}" y="#{y - HALF}" width="#{width}" height="#{2 * HALF}" ) +
-                %(rx="#{css == "ref" ? 0 : HALF}"/><text x="#{x + (width / 2)}" y="#{y + 4}">#{esc(text)}</text>)
+                %(rx="#{rx}"/><text x="#{x + (width / 2)}" y="#{y + 4}">#{esc(text)}</text>)
         href ? %(<a href="#{esc(href)}">#{shape}</a>) : shape
       end
     end
@@ -270,6 +274,8 @@ module Birman
       in [:istr, s]          then Box.new("#{quote(s)}i", "lit", nil)
       in [:pat, source]      then Box.new(source, "pat", nil)
       in [:ref, name]        then Box.new(name.to_s, "ref", "#rule-#{name}")
+      in [:ref, name, rule]  then Box.new(name.to_s, "ref", "#rule-#{rule}") # an instance (Grammar#__linked)
+      in [:param, name]      then Box.new(name.to_s, "param", nil)
       in [:label, name, inner] then Group.new(diagram(inner), quote(name.to_s), "label")
       in [:check, name, inner] then Group.new(diagram(inner), "check #{quote(name.to_s)}", "check")
       in [:check_against, name, stack, inner]
@@ -377,6 +383,7 @@ module Birman
       .railroad rect.lit { fill: var(--rr-lit); stroke: var(--rr-lit-stroke); }
       .railroad rect.pat { fill: var(--rr-pat); stroke: var(--rr-pat-stroke); }
       .railroad rect.ref { fill: var(--rr-ref); stroke: var(--rr-ref-stroke); }
+      .railroad rect.param { fill: none; stroke: var(--rr-ref-stroke); stroke-dasharray: 4 3; }
       .railroad rect.unknown { fill: none; stroke: var(--rr-muted); stroke-dasharray: 2 2; }
       .railroad rect.group { fill: none; stroke: var(--rr-group); stroke-dasharray: 4 3; }
       .railroad rect.group.look { stroke-dasharray: 1 3; }
