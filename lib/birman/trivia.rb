@@ -69,7 +69,7 @@ module Birman
 
     def memoize(name, pos, &)
       entry = super
-      if (r = entry[0]) && r.pos > pos && @trivia_rules.include?(name)
+      if (r = entry[0]) && r.pos > pos && @trivia_rules.include?(grammar.__rule_of(name))
         (@recovered ||= []) << Span.new(input, pos, r.pos)
         @log_mark += 1
       end

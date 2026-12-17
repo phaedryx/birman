@@ -217,6 +217,31 @@ class TestTrivia < Minitest::Test
     assert_empty Lets.trivia
   end
 
+  # Each call of a parameterized rule is a rule of its own, named after
+  # the call; the setting names the rule, so takes in all of them.
+  def test_a_parameterized_trivia_rule_counts_for_every_call
+    g = Class.new do
+      include Birman::Grammar
+
+      root :list
+      trivia :pad
+      rule(:list) { seq(/[a-z]+/, pad("-"), /[a-z]+/, pad("*"), /[a-z]+/) }
+      rule(:pad) { |by| lit(by).rep(1) }
+    end
+    result = g.parse("a--b***c", trivia: true)
+    assert_predicate result, :success?
+    assert_equal ["--", "***"], texts(result)
+  end
+
+  def test_runs_inside_a_parameterized_rule
+    g = Class.new(Lets) do
+      root :pair
+      rule(:pair) { seq(wrapped("(", ")"), wrapped("[", "]")) }
+      rule(:wrapped) { |open, close| seq(open, integer, close) }
+    end
+    assert_equal [" ", " # x\n", " "], texts(g.parse("(1 ) # x\n[ 2]", trivia: true))
+  end
+
   def test_an_undefined_trivia_rule_raises_when_collecting
     g = Class.new(Lets) { trivia :nope }
     assert Lets.parse("let x = 1").success?
