@@ -82,6 +82,7 @@ module Birman
     # ]
     def to_ruby
       @analysis = @grammar.left_recursion(@roots.empty? ? nil : @roots)
+      refuse_captures
       emitter = emit
       check_namespace(emitter.node_names)
       body = [*emitter.node_classes, parser_class(emitter)].join("\n")
@@ -89,6 +90,16 @@ module Birman
     end
 
     private
+
+    # Captured stacks (Combinators#push) aren't generated yet: the memo
+    # would need the state in its key, and every rollback the state.
+    def refuse_captures
+      rule, node = @analysis.first_capture
+      return unless rule
+
+      raise Error, "rule :#{rule} uses #{EBNF.expr(node, EBNF::CHOICE)}: to_ruby doesn't support captured stacks " \
+                   "(push, pop, peek, drop, scoped, check with against:) yet"
+    end
 
     # Values nobody reads (spacing, keywords) are never kept. Which those
     # are is found by compiling: start with only the roots' values, and

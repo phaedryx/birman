@@ -187,6 +187,14 @@ module Birman
     # An untraced parse has no Trace (see TracingContext#trace).
     def trace = nil
 
+    # The captured stacks, for a matcher that reads or changes them (see
+    # Capturing). A grammar whose rules show none runs this Context, so a
+    # capture its rules hide (in a custom matcher) can't run.
+    def captured(matcher)
+      raise ArgumentError, "#{EBNF.expr(matcher.to_ast, EBNF::CHOICE)} uses captured stacks, but none of the " \
+                           "grammar's rules show it: a capture inside a custom matcher can't run"
+    end
+
     def commit_failure! = raise(Committed.new(@furthest, @expected.dup))
 
     # A positive lookahead: does matcher match at pos? Nothing is

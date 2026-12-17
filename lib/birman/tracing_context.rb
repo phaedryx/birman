@@ -196,4 +196,9 @@ module Birman
       @frame = @parents.pop
     end
   end
+
+  # A traced parse with captured stacks (see Capturing).
+  class CapturingTracingContext < TracingContext
+    include Capturing
+  end
 end

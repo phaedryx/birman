@@ -2,6 +2,20 @@
 
 ### Added
 
+- Captured stacks, for matching against text matched earlier: heredoc
+  terminators, XML close tags, raw strings' hashes, fences, indentation.
+  `push(:s, m)` pushes `m`'s value onto the stack `:s`; `pop(:s)` and
+  `peek(:s)` match its top as exact text, popping it or not; `drop(:s)`
+  pops it without matching; `.check(:name, "label", against: :s)` gives
+  the check's method the stack too; `.scoped` puts the stacks back once
+  its matcher has matched. Backtracking, rejected checks, lookaheads and
+  recovery take pushes and pops back, and a rule is memoized per state
+  of the stacks. Changing them before a left-recursive rule's call to
+  itself raises `ArgumentError`. `Grammar.lint` reports a stack nothing
+  pushes onto (`:unpushed_stack`). `to_ruby` doesn't support them yet,
+  and raises `Birman::Compiler::Error` naming the rule. `push`, `pop`,
+  `peek` and `drop` are combinators now, so they can't be rule names.
+
 - `m.recover(to: t)`, error recovery (Megaparsec's `withRecovery`):
   when `m` fails after a commit, or fails plainly after getting past
   where it started, the failure is recorded as an error, the parse skips

@@ -36,7 +36,7 @@ module Birman
     PAD = 20
     TURN = 2 * ARC # room for two curves, into and out of a branch
 
-    WRAPPERS = %i[action quiet lexeme text spanned].freeze
+    WRAPPERS = %i[action quiet lexeme text spanned scoped].freeze
     ESCAPES = { "&" => "&amp;", "<" => "&lt;", ">" => "&gt;", '"' => "&quot;" }.freeze
 
     # Drawing helpers for the shapes below. Every shape knows its width,
@@ -272,6 +272,10 @@ module Birman
       in [:ref, name]        then Box.new(name.to_s, "ref", "#rule-#{name}")
       in [:label, name, inner] then Group.new(diagram(inner), quote(name.to_s), "label")
       in [:check, name, inner] then Group.new(diagram(inner), "check #{quote(name.to_s)}", "check")
+      in [:check_against, name, stack, inner]
+        Group.new(diagram(inner), "check #{quote(name.to_s)} against #{stack}", "check")
+      in [:push, stack, inner] then Group.new(diagram(inner), "push #{stack}", "label")
+      in [:pop | :peek | :drop => op, stack] then Box.new("#{op} #{stack}", "pat", nil)
       in [:seq, commit_at, parts]
         items = parts.map { diagram(_1) }
         items.insert(commit_at, Commit.new) if commit_at
