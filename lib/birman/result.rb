@@ -33,10 +33,11 @@ module Birman
   Success = Data.define(:value) do
     # input and byte_pos: where the match ended, for pos, which converts
     # to characters only when asked. Set before super, which freezes it.
-    def initialize(value:, input: nil, byte_pos: nil, trace: nil)
+    def initialize(value:, input: nil, byte_pos: nil, trace: nil, trivia: nil)
       @input = input
       @byte_pos = byte_pos
       @trace = trace
+      @trivia = trivia
       super(value:)
       trace&.__finish(self)
     end
@@ -46,6 +47,10 @@ module Birman
     # The Trace of a parse made with trace: true, else nil. Not a member,
     # so == and inspect leave it out, and Marshal drops it.
     attr_reader :trace
+
+    # The Trivia of a parse made with trivia: true, else nil. Like
+    # trace, not a member, and Marshal drops it.
+    attr_reader :trivia
 
     # Data's own Marshal support would set the ivars after freezing.
     def marshal_dump = [value, @input, @byte_pos]
@@ -96,15 +101,16 @@ module Birman
 
     # errors: sorted by pos (stable), the first one's fields as the
     # Failure's own.
-    def self.recovered(errors, value:, trace: nil)
+    def self.recovered(errors, value:, trace: nil, trivia: nil)
       sorted = errors.each_with_index.sort_by { |error, i| [error.pos, i] }.map(&:first)
       first = sorted.first
       new(input: first.input, pos: first.pos, expected: first.expected, committed: first.committed,
-          reason: first.reason, errors: sorted, value:, trace:)
+          reason: first.reason, errors: sorted, value:, trace:, trivia:)
     end
 
-    def initialize(input:, pos:, expected:, committed:, reason: nil, trace: nil, errors: nil, value: nil) # rubocop:disable Metrics/ParameterLists
+    def initialize(input:, pos:, expected:, committed:, reason: nil, trace: nil, errors: nil, value: nil, trivia: nil) # rubocop:disable Metrics/ParameterLists
       @trace = trace
+      @trivia = trivia
       @errors = errors
       @value = value
       super(input:, pos:, expected:, committed:, reason:)
@@ -113,6 +119,10 @@ module Birman
 
     # As Success#trace.
     attr_reader :trace
+
+    # As Success#trivia, for a parse that recovered and built a value;
+    # nil on a Failure without one.
+    attr_reader :trivia
 
     # Every error a recovering parse found; just this one otherwise.
     def errors = @errors || [self]

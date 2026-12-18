@@ -2,6 +2,20 @@
 
 ### Added
 
+- `parse(input, trivia: true)` keeps what the ignore rule skipped:
+  `Success#trivia` (and a recovered `Failure`'s) is a `Birman::Trivia`,
+  the skipped runs as `Span`s in input order, touching runs merged, with
+  `before(x)` and `after(x)` finding the run next to a node, `Spanned`
+  or `Span`. Only runs the result's matches skipped are listed:
+  backtracked alternatives, lookaheads and losing left-recursion rounds
+  take theirs with them, and runs inside an `ErrorNode`'s span are the
+  error's. A new grammar setting, `trivia :gap`, lists other rules'
+  matches too (examples/toml.rb names its `gap`). Not a member, so
+  `==`, `inspect`, pattern matching and nodes are unchanged; Marshal
+  drops it. `parse!`, `Birman.parse` and `Birman.parse!` take it, and
+  `trace: true` works alongside. Generated parsers don't take it. A parse
+  without it runs exactly the code it ran before.
+
 - Parameterized rules: a rule whose block takes parameters,
   `rule(:wrapped) { |open, close| ... }`, is called with matchers,
   `wrapped("(", ")")`, and may call itself. Each distinct list of

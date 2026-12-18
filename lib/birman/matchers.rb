@@ -656,7 +656,7 @@ module Birman
       stop = ctx.isolate(furthest) { Upto.new(sync).match(ctx, furthest) }&.pos || input.bytesize
       failure = Failure.new(input:, pos: Birman.char_offset(input, furthest), expected: expected.uniq, committed:)
       node = Node.new_with_span(ErrorNode, ctx.span(pos, stop), { failure: })
-      ctx.record(node)
+      ctx.record(node, stop)
       Match.new(stop, node)
     end
 

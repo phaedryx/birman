@@ -56,7 +56,7 @@ module Birman
     # A recover skipping to its sync point records the error it recovered
     # from while its frame is the open one. Recover is record's only
     # caller.
-    def record(node)
+    def record(node, to = nil)
       @frame.note(:recovered, true) if @frame.kind == :recover
       super
     end

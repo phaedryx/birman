@@ -72,8 +72,8 @@ module Birman
     end
 
     def settings(grammar)
-      %i[root ignore].filter_map do |setting|
-        name = grammar.class.public_send(setting)
+      named = %i[root ignore].map { [_1, grammar.class.public_send(_1)] } + grammar.class.trivia.map { [:trivia, _1] }
+      named.filter_map do |setting, name|
         Problem.new(:undefined_rule, name, "#{setting} :#{name} isn't a rule") if name && !grammar.rule?(name)
       end
     end
